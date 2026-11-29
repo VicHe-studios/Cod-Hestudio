@@ -2,7 +2,8 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FFFFFF" id="themeColorMeta">
   <title>Visualizar Proyectos · Cod-Hestudio</title>
   <link rel="icon" type="image/svg+xml" href="../editor/favicon.svg">
 
@@ -33,9 +34,6 @@
     </a>
     <div class="v-title" id="vTitle">Visualizar Proyectos</div>
     <div class="v-actions">
-      <button id="btnAdd" class="v-btn v-btn--primary" type="button" title="Elegir la carpeta de un proyecto">
-        <i data-lucide="plus"></i><span>Añadir proyecto</span>
-      </button>
       <button id="btnTheme" class="v-icon-btn" type="button" title="Modo oscuro / claro">
         <i data-lucide="moon"></i>
       </button>
@@ -44,17 +42,17 @@
 
   <main class="v-main">
 
-    <!-- LISTA DE PROYECTOS -->
+    <!-- LISTA: proyectos tomados automáticamente del editor -->
     <section id="viewList" class="v-list-view">
-      <p class="v-note">
-        Aquí se abren tus proyectos como una web real. Lo que guarden (localStorage, sesión) se conserva
-        entre visitas y queda separado por proyecto. Para pruebas rápidas usa el plugin Preview del editor.
-      </p>
+      <div class="v-list-head">
+        <p class="v-note">Tus proyectos del editor aparecen aquí automáticamente.</p>
+        <span id="countText" class="v-count"></span>
+      </div>
       <div id="projectGrid" class="v-grid"></div>
-      <div id="emptyState" class="v-empty">
+      <div id="emptyState" class="v-empty hidden">
         <i data-lucide="folder-open"></i>
         <p>Aún no hay proyectos</p>
-        <small>Pulsa <strong>Añadir proyecto</strong> y elige la carpeta de tu web.</small>
+        <small>Crea uno en el editor y aparecerá aquí.</small>
       </div>
     </section>
 
@@ -66,10 +64,13 @@
         <select id="pageSelect" class="v-select" title="Página"></select>
         <button id="btnBackPage" class="v-icon-btn" type="button" title="Página anterior" disabled><i data-lucide="undo-2"></i></button>
         <button id="btnReload" class="v-icon-btn" type="button" title="Recargar"><i data-lucide="rotate-cw"></i></button>
-        <button id="btnClear" class="v-icon-btn" type="button" title="Borrar los datos guardados de este proyecto"><i data-lucide="eraser"></i></button>
         <button id="btnFull" class="v-icon-btn" type="button" title="Pantalla completa"><i data-lucide="maximize"></i></button>
       </div>
       <iframe id="runFrame" class="v-frame" title="Proyecto"></iframe>
+      <!-- Barra inferior fija: evita que el color de la barra del sistema cambie al entrar -->
+      <footer class="v-foot">
+        <span id="footText"></span>
+      </footer>
     </section>
 
   </main>
