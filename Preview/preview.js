@@ -1,13 +1,13 @@
 /* =============================================================
    Visualizar Proyectos · Cod-Hestudio
-   - Lee automáticamente los proyectos del editor (IndexedDB "cod-hestudio", tienda "projects")
-   - Logo: favicon/logo (png, svg, jpg, webp) de la carpeta; si no hay, el icono del editor
-   - Cada proyecto guarda su localStorage/sessionStorage aparte, de forma persistente
+   - Lee los proyectos del editor (IndexedDB "cod-hestudio", tienda "projects")
+   - Logo: logo/favicon (png, svg, jpg, webp) de la carpeta; si no hay, el icono del editor
+   - Los proyectos se sirven con sw.js desde /Preview/vfs/<id>/, así los iframes,
+     fetch y rutas relativas funcionan como en un servidor real
    ============================================================= */
 (function () {
   'use strict';
 
-  // Mismos nombres que usa el editor (script.js)
   const EDITOR_DB = 'cod-hestudio';
   const EDITOR_DB_VERSION = 1;
   const EDITOR_STORE = 'projects';
@@ -19,6 +19,8 @@
     png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
     svg: 'image/svg+xml', ico: 'image/x-icon', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf'
   };
+  let VFS_BASE = null;   // ruta de los archivos virtuales, se calcula con el alcance del Service Worker
+  let VFS_URL = null;
 
   const $ = id => document.getElementById(id);
   const viewList = $('viewList');
@@ -26,11 +28,10 @@
   const runFrame = $('runFrame');
   const toastEl = $('toast');
 
-  let projects = [];       // { id, name, icon, handle, logo }
+  let projects = [];     // { id, name, icon, handle, logo, entry }
   let logoCache = loadLogoCache();
-  let run = null;          // { id, name, entry, handle }
-  let runPage = null;
-  let navStack = [];
+  let run = null;        // { id, name, entry, handle }
+  let swReady = null;
 
   // ---------------- Utilidades ----------------
   function isLocal(u) {
@@ -63,14 +64,12 @@
     console.error(err);
     toast(err && err.message ? err.message : 'Ocurrió un error', true);
   }
-
+  function setFoot(text) { $('footText').textContent = text; }
   function setThemeColor() {
     const meta = $('themeColorMeta');
-    if (!meta) return;
     const color = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim();
-    if (color) meta.setAttribute('content', color);
+    if (meta && color) meta.setAttribute('content', color);
   }
-
   function showView(name) {
     viewList.classList.toggle('hidden', name !== 'list');
     viewRun.classList.toggle('hidden', name !== 'run');
@@ -79,10 +78,10 @@
     setThemeColor();
   }
 
-  // ---------------- Lectura de proyectos del editor ----------------
+  // ---------------- Proyectos del editor ----------------
   function openEditorDB() {
     return new Promise((res, rej) => {
-      // Misma versión y mismo esquema que el editor, para no romper su base de datos
+      // Misma versión y esquema que el editor, para no romper su base de datos
       const r = indexedDB.open(EDITOR_DB, EDITOR_DB_VERSION);
       r.onupgradeneeded = e => {
         const d = e.target.result;
@@ -117,9 +116,6 @@
     for (const p of parts) dir = await dir.getDirectoryHandle(p);
     return dir.getFileHandle(name);
   }
-  async function readText(root, path) {
-    return (await (await getFileHandle(root, path)).getFile()).text();
-  }
   async function readDataURL(root, path) {
     const file = await (await getFileHandle(root, path)).getFile();
     const blob = new Blob([await file.arrayBuffer()], { type: mimeOf(path) });
@@ -140,12 +136,11 @@
     }
     return out.sort((a, b) => a.localeCompare(b));
   }
-  // Busca logo.png, favicon.svg, etc. (raíz y hasta 2 niveles)
-  async function findLogoPath(root, prefix = '', depth = 0, out = []) {
+  async function findLogoPaths(root, prefix = '', depth = 0, out = []) {
     if (depth > 2 || out.length > 200) return out;
     for await (const [name, h] of root.entries()) {
       if (name.startsWith('.') || name === 'node_modules') continue;
-      if (h.kind === 'directory') await findLogoPath(h, prefix + name + '/', depth + 1, out);
+      if (h.kind === 'directory') await findLogoPaths(h, prefix + name + '/', depth + 1, out);
       else if (LOGO_NAME.test(name)) out.push(prefix + name);
     }
     return out;
@@ -159,7 +154,7 @@
     if (project.id in logoCache) return logoCache[project.id];
     let logo = '';
     try {
-      const paths = (await findLogoPath(project.handle)).sort((a, b) => rankLogo(a) - rankLogo(b));
+      const paths = (await findLogoPaths(project.handle)).sort((a, b) => rankLogo(a) - rankLogo(b));
       for (const p of paths) {
         const url = await readDataURL(project.handle, p);
         if (url.length <= MAX_LOGO_BYTES * 1.37) { logo = url; break; }
@@ -177,182 +172,140 @@
     try { localStorage.setItem(LS_LOGOS, JSON.stringify(logoCache)); } catch (_) {}
   }
 
-  // ---------------- Construcción de la página ----------------
-  async function inlineCssUrls(css, cssPath, root) {
-    const re = /url\(\s*(['"]?)([^'")]+)\1\s*\)/g;
-    let out = css;
-    for (const m of [...css.matchAll(re)]) {
-      if (!isLocal(m[2])) continue;
-      try {
-        const data = await readDataURL(root, resolvePath(cssPath, m[2]));
-        out = out.replace(m[0], `url("${data}")`);
-      } catch (_) {}
-    }
-    return out;
+  // ---------------- Service Worker: archivos del proyecto ----------------
+  // sw.js pide aquí cada archivo; esta página tiene el acceso a la carpeta
+  function onSwMessage(e) {
+    const d = e.data;
+    if (!d || d.type !== 'vfs-read') return;
+    const port = e.ports && e.ports[0];
+    if (!port) return;
+
+    const p = projects.find(x => x.id === d.id);
+    if (!p) { port.postMessage({ error: 'proyecto no encontrado' }); return; }
+
+    getFileHandle(p.handle, d.path)
+      .then(fh => fh.getFile())
+      .then(file => port.postMessage({ blob: file }))
+      .catch(err => port.postMessage({ error: String(err && err.message || err) }));
   }
 
-  async function buildPage(root, path) {
-    const doc = new DOMParser().parseFromString(await readText(root, path), 'text/html');
-
-    for (const link of [...doc.querySelectorAll('link[rel~="stylesheet"][href]')]) {
-      const href = link.getAttribute('href');
-      if (!isLocal(href)) continue;
-      const p = resolvePath(path, href);
-      try {
-        const css = await inlineCssUrls(await readText(root, p), p, root);
-        const style = doc.createElement('style');
-        style.textContent = css;
-        link.replaceWith(style);
-      } catch (_) {}
+  async function ensureServiceWorker() {
+    if (!('serviceWorker' in navigator)) {
+      throw new Error('Este navegador no permite Service Worker');
     }
-
-    for (const s of [...doc.querySelectorAll('script[src]')]) {
-      const src = s.getAttribute('src');
-      if (!isLocal(src)) continue;
-      try {
-        const code = await readText(root, resolvePath(path, src));
-        const inline = doc.createElement('script');
-        if (s.type) inline.type = s.type;
-        inline.textContent = code.replace(/<\/script/gi, '<\\/script');
-        s.replaceWith(inline);
-      } catch (_) {}
+    if (!swReady) {
+      swReady = (async () => {
+        navigator.serviceWorker.addEventListener('message', onSwMessage);
+        // sw.js vive en la raíz del sitio y controla también el editor y Preview
+        const reg = await navigator.serviceWorker.register(new URL('../sw.js', location.href).href, {
+          scope: new URL('../', location.href).pathname
+        });
+        await navigator.serviceWorker.ready;
+        VFS_URL = new URL('vfs/', reg.scope).href;
+        VFS_BASE = new URL(VFS_URL).pathname;
+        // La primera vez, la página necesita recargarse para quedar controlada
+        if (!navigator.serviceWorker.controller && !sessionStorage.getItem('cdh-sw-reload')) {
+          sessionStorage.setItem('cdh-sw-reload', '1');
+          location.reload();
+        }
+      })();
     }
-
-    for (const el of [...doc.querySelectorAll('img[src], link[rel~="icon"][href]')]) {
-      const attr = el.tagName === 'IMG' ? 'src' : 'href';
-      const v = el.getAttribute(attr);
-      if (!isLocal(v)) continue;
-      try { el.setAttribute(attr, await readDataURL(root, resolvePath(path, v))); }
-      catch (_) {}
-    }
-
-    return '<!DOCTYPE html>\n' + doc.documentElement.outerHTML;
+    return swReady;
   }
 
-  // (1) localStorage/sessionStorage aislados por proyecto; (2) window.location pasa por el visor
-  function instrument(html, projectId) {
-    const prefix = JSON.stringify('cdh:' + projectId + ':');
-    const shim = '<script>(function(){' +
-      'var P=' + prefix + ';' +
-      'function wrap(s){return{' +
-        'getItem:function(k){return s.getItem(P+k)},' +
-        'setItem:function(k,v){s.setItem(P+k,String(v))},' +
-        'removeItem:function(k){s.removeItem(P+k)},' +
-        'key:function(n){var a=[];for(var i=0;i<s.length;i++){var k=s.key(i);if(k&&k.indexOf(P)===0)a.push(k.slice(P.length))}return a[n]===undefined?null:a[n]},' +
-        'clear:function(){var a=[];for(var i=0;i<s.length;i++){var k=s.key(i);if(k&&k.indexOf(P)===0)a.push(k)}a.forEach(function(k){s.removeItem(k)})},' +
-        'get length(){var c=0;for(var i=0;i<s.length;i++){var k=s.key(i);if(k&&k.indexOf(P)===0)c++}return c}' +
-      '}}' +
-      'try{["localStorage","sessionStorage"].forEach(function(n){' +
-        'Object.defineProperty(window,n,{value:wrap(window[n]),configurable:true})' +
-      '})}catch(e){}' +
-      'window.__pvGo=function(u){parent.postMessage({cdhNav:String(u)},"*")};' +
-    '})();</script>';
-
-    const out = html
-      .replace(/(?:window\.)?location(?:\.href)?\s*=(?!=)\s*([^;\n]+)/g, 'window.__pvGo($1)')
-      .replace(/(?:window\.)?location\.(?:replace|assign)\(([^)]*)\)/g, 'window.__pvGo($1)');
-
-    return /<head[^>]*>/i.test(out)
-      ? out.replace(/<head[^>]*>/i, m => m + shim)
-      : shim + out;
+  function vfsUrl(id, path) {
+    const segs = path.split('/').map(encodeURIComponent).join('/');
+    return new URL(encodeURIComponent(id) + '/' + segs, VFS_URL).href;
   }
 
-  // ---------------- Navegación dentro del proyecto ----------------
-  function attachLinks() {
-    const doc = runFrame.contentDocument;
-    if (!doc || doc.__cdh) return;
-    doc.__cdh = true;
-    doc.addEventListener('click', e => {
-      const a = e.target.closest && e.target.closest('a[href]');
-      if (!a) return;
-      const href = a.getAttribute('href');
-      if (!href || href.startsWith('#')) return;
-      e.preventDefault();
-      if (!isLocal(href)) {
-        toast('Los enlaces externos no se abren aquí', true);
-        return;
-      }
-      navigate(resolvePath(runPage, href), true);
-    }, true);
+  // Ruta actual dentro del proyecto (la conoce el iframe porque es del mismo origen)
+  function currentPagePath() {
+    const loc = runFrame.contentWindow.location;
+    const prefix = VFS_BASE + encodeURIComponent(run.id) + '/';
+    if (!loc.pathname.startsWith(prefix)) return null;
+    return decodeURIComponent(loc.pathname.slice(prefix.length));
   }
 
-  function onNavMessage(e) {
-    if (!run || e.source !== runFrame.contentWindow || !e.data || !e.data.cdhNav) return;
-    const raw = String(e.data.cdhNav).replace(/^["']|["']$/g, '');
-    if (!isLocal(raw)) {
-      toast('Los enlaces externos no se abren aquí', true);
-      return;
-    }
-    navigate(resolvePath(runPage, raw), true);
-  }
-
-  function syncRunControls() {
-    $('btnBackPage').disabled = navStack.length === 0;
+  function syncSelect(path) {
     const sel = $('pageSelect');
-    if (runPage && ![...sel.options].some(o => o.value === runPage)) {
-      sel.add(new Option(runPage, runPage));
-    }
-    sel.value = runPage || '';
-    $('footText').textContent = runPage ? 'Viendo: ' + runPage : '';
+    if (![...sel.options].some(o => o.value === path)) sel.add(new Option(path, path));
+    sel.value = path;
+    setFoot('Viendo: ' + path);
   }
 
-  async function navigate(path, remember) {
-    if (!run) return;
-    try {
-      const html = instrument(await buildPage(run.handle, path), run.id);
-      if (remember && runPage) navStack.push(runPage);
-      runPage = path;
-      runFrame.srcdoc = html;
-      syncRunControls();
-    } catch (err) {
-      reportError(new Error('No se pudo abrir ' + path + ': ' + err.message));
-    }
-  }
-
-  function goBack() {
-    const prev = navStack.pop();
-    if (prev) navigate(prev, false);
-    syncRunControls();
-  }
-
-  // ---------------- Lista ----------------
+  // ---------------- Feed de publicaciones ----------------
   function renderList() {
-    const grid = $('projectGrid');
-    grid.innerHTML = '';
+    const feed = $('projectFeed');
+    feed.innerHTML = '';
     $('emptyState').classList.toggle('hidden', projects.length > 0);
-    $('countText').textContent = projects.length
+    setFoot(projects.length
       ? projects.length + (projects.length === 1 ? ' proyecto' : ' proyectos')
-      : '';
+      : '');
 
     for (const p of projects) {
-      const tile = document.createElement('button');
-      tile.type = 'button';
-      tile.className = 'v-tile';
-      tile.title = p.name;
+      const post = document.createElement('article');
+      post.className = 'v-post';
 
-      const art = document.createElement('div');
-      art.className = 'v-tile-art';
-      art.innerHTML = `<i data-lucide="${p.icon || 'folder'}"></i>`;
-      tile.appendChild(art);
-
+      // Cabecera: avatar + nombre
+      const head = document.createElement('div');
+      head.className = 'v-post-head';
+      const avatar = document.createElement('div');
+      avatar.className = 'v-avatar';
       if (p.logo) {
-        const img = new Image();
-        img.alt = '';
-        img.src = p.logo;
-        tile.appendChild(img);
+        const im = new Image();
+        im.alt = '';
+        im.src = p.logo;
+        avatar.appendChild(im);
+      } else {
+        avatar.innerHTML = `<i data-lucide="${p.icon || 'folder'}"></i>`;
       }
+      const meta = document.createElement('div');
+      meta.className = 'v-post-meta';
+      const name = document.createElement('strong');
+      name.textContent = p.name;
+      const sub = document.createElement('span');
+      sub.textContent = p.entry || 'index.html';
+      meta.append(name, sub);
+      head.append(avatar, meta);
 
-      const cap = document.createElement('div');
-      cap.className = 'v-tile-caption';
-      const h = document.createElement('h3');
-      h.textContent = p.name;
-      const small = document.createElement('small');
-      small.textContent = p.entry || 'index.html';
-      cap.append(h, small);
-      tile.appendChild(cap);
+      // Imagen 1:1
+      const media = document.createElement('button');
+      media.type = 'button';
+      media.className = 'v-media';
+      media.title = 'Abrir ' + p.name;
+      if (p.logo) {
+        const bg = new Image();
+        bg.className = 'v-media-bg';
+        bg.alt = '';
+        bg.src = p.logo;
+        const fg = new Image();
+        fg.className = 'v-media-fg';
+        fg.alt = p.name;
+        fg.src = p.logo;
+        media.append(bg, fg);
+      } else {
+        const art = document.createElement('div');
+        art.className = 'v-media-art';
+        art.innerHTML = `<i data-lucide="${p.icon || 'folder'}"></i>`;
+        media.appendChild(art);
+      }
+      media.addEventListener('click', () => openProject(p).catch(reportError));
 
-      tile.addEventListener('click', () => openProject(p).catch(reportError));
-      grid.appendChild(tile);
+      // Pie: archivo de entrada + botón abrir
+      const actions = document.createElement('div');
+      actions.className = 'v-post-actions';
+      const file = document.createElement('span');
+      file.className = 'v-file';
+      file.textContent = p.entry || 'index.html';
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'v-open';
+      open.innerHTML = '<i data-lucide="play"></i><span>Abrir</span>';
+      open.addEventListener('click', () => openProject(p).catch(reportError));
+      actions.append(file, open);
+
+      post.append(head, media, actions);
+      feed.appendChild(post);
     }
     refreshIcons();
   }
@@ -363,7 +316,8 @@
     catch (err) { console.error(err); }
 
     projects = records.map(r => ({
-      id: r.id, name: r.name || 'Proyecto', icon: r.icon || 'folder', handle: r.handle, logo: '', entry: null
+      id: r.id, name: r.name || 'Proyecto', icon: r.icon || 'folder',
+      handle: r.handle, logo: '', entry: null
     }));
     renderList();
 
@@ -374,7 +328,9 @@
         listHtml(p.handle).catch(() => [])
       ]);
       p.logo = logo;
-      p.entry = pages.includes('index.html') ? 'index.html' : (pages.find(x => !x.includes('/')) || pages[0] || 'index.html');
+      p.entry = pages.includes('index.html')
+        ? 'index.html'
+        : (pages.find(x => !x.includes('/')) || pages[0] || 'index.html');
       renderList();
     }
   }
@@ -388,29 +344,29 @@
       return;
     }
 
-    run = { id: p.id, name: p.name, entry: p.entry, handle: p.handle };
-    runPage = null;
-    navStack = [];
+    await ensureServiceWorker();
+
+    run = { id: p.id, name: p.name, entry: p.entry || 'index.html', handle: p.handle };
     $('runName').textContent = p.name;
 
     const pages = await listHtml(p.handle).catch(() => []);
     const sel = $('pageSelect');
     sel.innerHTML = '';
-    for (const page of (pages.length ? pages : [p.entry])) sel.add(new Option(page, page));
+    for (const page of (pages.length ? pages : [run.entry])) sel.add(new Option(page, page));
 
     showView('run');
-    await navigate(p.entry, false);
+    runFrame.src = vfsUrl(run.id, run.entry);
+    syncSelect(run.entry);
   }
 
   function closeRun() {
     run = null;
-    runPage = null;
-    navStack = [];
-    runFrame.srcdoc = '';
+    runFrame.src = 'about:blank';
     showView('list');
+    renderList();
   }
 
-  // ---------------- Tema y pantalla completa ----------------
+  // ---------------- Tema ----------------
   function toggleTheme() {
     const dark = !document.documentElement.classList.contains('dark');
     document.documentElement.classList.toggle('dark', dark);
@@ -418,26 +374,30 @@
     setThemeColor();
   }
 
-  function toggleFullscreen() {
-    if (!document.fullscreenElement) {
-      if (viewRun.requestFullscreen) viewRun.requestFullscreen();
-    } else if (document.exitFullscreen) {
-      document.exitFullscreen();
-    }
-  }
-
   // ---------------- Inicio ----------------
   function init() {
     $('btnTheme').addEventListener('click', toggleTheme);
     $('btnBack').addEventListener('click', closeRun);
-    $('btnBackPage').addEventListener('click', goBack);
-    $('btnReload').addEventListener('click', () => { if (run) navigate(runPage, false); });
-    $('pageSelect').addEventListener('change', e => navigate(e.target.value, true));
-    $('btnFull').addEventListener('click', toggleFullscreen);
+    $('btnBackPage').addEventListener('click', () => {
+      try { runFrame.contentWindow.history.back(); } catch (_) {}
+    });
+    $('btnReload').addEventListener('click', () => {
+      try { runFrame.contentWindow.location.reload(); } catch (_) {}
+    });
+    $('pageSelect').addEventListener('change', e => {
+      if (!run) return;
+      runFrame.src = vfsUrl(run.id, e.target.value);
+      syncSelect(e.target.value);
+    });
 
-    runFrame.addEventListener('load', attachLinks);
-    window.addEventListener('message', onNavMessage);
-    window.addEventListener('load', refreshIcons);
+    // Al navegar dentro del proyecto (enlaces, redirecciones), actualiza el selector y la barra
+    runFrame.addEventListener('load', () => {
+      if (!run) return;
+      try {
+        const path = currentPagePath();
+        if (path) syncSelect(path);
+      } catch (_) {}
+    });
 
     showView('list');
     loadProjects();
