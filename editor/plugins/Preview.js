@@ -94,13 +94,25 @@ CodHestudio.register({
   id: 'preview',
   name: 'Preview',
   icon: 'app-window',
-  description: 'Muestra el proyecto en una vista previa dentro de la app y la actualiza al guardar.',
-  version: '1.1.0',
+  description: 'Vista previa flotante: se mueve, se redimensiona y el contenido se escala para verse completo.',
+  version: '1.2.0',
 
   activate(ctx) {
-    let overlay = null;
+    // Lienzo de diseño: la página se renderiza a este tamaño y luego se escala
+    // para que quepa en la ventana (como un contra-zoom).
+    const DW = 1280;
+    const DH = 800;
+    const TITLE_H = 42;
+    const MIN_W = 320;
+    const MIN_H = 240;
+
+    let panel = null;
+    let body = null;
     let frame = null;
+    let titleEl = null;
     let currentPage = null;
+    let fullscreen = false;
+    let box = { x: 0, y: 0, w: 0, h: 0 };
 
     function pickPage(project) {
       const tab = ctx.actions.getActiveTab();
@@ -113,57 +125,174 @@ CodHestudio.register({
       return firstHtml ? firstHtml.path : null;
     }
 
-    function ensureOverlay() {
-      if (overlay) return;
+    function button(html, title, onClick) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.title = title;
+      b.innerHTML = html;
+      b.style.cssText = [
+        'min-width:32px', 'height:30px', 'padding:0 10px', 'border-radius:8px',
+        'border:1px solid #475467', 'background:#1F242F', 'color:#F5F5F6',
+        'font:600 13px Inter,system-ui,sans-serif', 'cursor:pointer',
+        'display:inline-flex', 'align-items:center', 'justify-content:center'
+      ].join(';');
+      b.addEventListener('click', onClick);
+      return b;
+    }
 
-      overlay = document.createElement('div');
-      overlay.id = 'preview-overlay';
-      overlay.style.cssText = [
-        'position:fixed', 'inset:0', 'z-index:2000',
-        'display:none', 'flex-direction:column',
-        'background:#0C111D'
+    function clamp() {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      box.w = Math.max(MIN_W, Math.min(box.w, vw));
+      box.h = Math.max(MIN_H, Math.min(box.h, vh));
+      box.x = Math.max(0, Math.min(box.x, vw - box.w));
+      box.y = Math.max(0, Math.min(box.y, vh - box.h));
+    }
+
+    // Escala el contenido para que siempre quepa completo en el cuerpo de la ventana
+    function layout() {
+      if (!panel || panel.style.display === 'none') return;
+
+      if (fullscreen) {
+        Object.assign(panel.style, { left: '0px', top: '0px', width: '100%', height: '100%', borderRadius: '0' });
+      } else {
+        clamp();
+        Object.assign(panel.style, {
+          left: box.x + 'px', top: box.y + 'px',
+          width: box.w + 'px', height: box.h + 'px', borderRadius: '12px'
+        });
+      }
+
+      const bw = body.clientWidth;
+      const bh = body.clientHeight;
+      const s = Math.min(bw / DW, bh / DH);
+      frame.style.transform = `scale(${s})`;
+      frame.style.left = ((bw - DW * s) / 2) + 'px';
+      frame.style.top = ((bh - DH * s) / 2) + 'px';
+    }
+
+    function ensurePanel() {
+      if (panel) return;
+
+      panel = document.createElement('div');
+      panel.id = 'preview-panel';
+      panel.style.cssText = [
+        'position:fixed', 'z-index:2000', 'display:none', 'flex-direction:column',
+        'background:#0C111D', 'border:1px solid #475467', 'overflow:hidden',
+        'box-shadow:0 12px 40px rgba(0,0,0,0.45)', 'box-sizing:border-box'
       ].join(';');
 
-      const bar = document.createElement('div');
-      bar.style.cssText = [
-        'display:flex', 'align-items:center', 'gap:10px',
-        'padding:8px 12px', 'background:#161B26',
-        'border-bottom:1px solid #333741', 'color:#F5F5F6',
-        'font:600 13px Inter,system-ui,sans-serif', 'flex-shrink:0'
+      // Barra de título: arrastrar para mover
+      const title = document.createElement('div');
+      title.style.cssText = [
+        'height:' + TITLE_H + 'px', 'flex-shrink:0', 'display:flex', 'align-items:center',
+        'gap:8px', 'padding:0 10px', 'background:#161B26', 'border-bottom:1px solid #333741',
+        'color:#F5F5F6', 'font:600 13px Inter,system-ui,sans-serif', 'cursor:move',
+        'user-select:none', 'touch-action:none'
       ].join(';');
 
-      const title = document.createElement('span');
-      title.id = 'preview-title';
-      title.style.cssText = 'flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
-      title.textContent = 'Vista previa';
+      titleEl = document.createElement('span');
+      titleEl.style.cssText = 'flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+      titleEl.textContent = 'Vista previa';
 
-      const closeBtn = document.createElement('button');
-      closeBtn.type = 'button';
-      closeBtn.textContent = 'Cerrar';
-      closeBtn.style.cssText = [
-        'padding:7px 14px', 'border-radius:8px', 'border:1px solid #475467',
-        'background:#1F242F', 'color:#F5F5F6', 'font:500 13px Inter,system-ui,sans-serif',
-        'cursor:pointer'
-      ].join(';');
-      closeBtn.addEventListener('click', hide);
+      const zoomOut = button('−', 'Ventana más pequeña', () => resizeBy(0.85));
+      const zoomIn = button('+', 'Ventana más grande', () => resizeBy(1.15));
+      const full = button('⛶', 'Pantalla completa', () => { fullscreen = !fullscreen; layout(); });
+      const close = button('Cerrar', 'Cerrar vista previa', hide);
 
-      bar.append(title, closeBtn);
+      title.append(titleEl, zoomOut, zoomIn, full, close);
+      drag(title);
+
+      body = document.createElement('div');
+      body.style.cssText = 'flex:1;position:relative;overflow:hidden;background:#EDEDED';
 
       frame = document.createElement('iframe');
       frame.setAttribute('title', 'Vista previa');
-      frame.style.cssText = 'flex:1;width:100%;border:0;background:#fff';
+      frame.style.cssText = [
+        'position:absolute', 'top:0', 'left:0', 'border:0', 'background:#fff',
+        'width:' + DW + 'px', 'height:' + DH + 'px', 'transform-origin:0 0'
+      ].join(';');
 
-      overlay.append(bar, frame);
-      document.body.appendChild(overlay);
+      // Esquina inferior derecha: redimensionar
+      const grip = document.createElement('div');
+      grip.style.cssText = [
+        'position:absolute', 'right:0', 'bottom:0', 'width:22px', 'height:22px',
+        'cursor:nwse-resize', 'touch-action:none', 'z-index:3',
+        'background:linear-gradient(135deg, transparent 50%, #7F56D9 50%)'
+      ].join(';');
+      resizeFrom(grip);
+
+      body.append(frame);
+      panel.append(title, body, grip);
+      document.body.appendChild(panel);
+
+      if (window.ResizeObserver) new ResizeObserver(layout).observe(body);
+      window.addEventListener('resize', layout);
+    }
+
+    function drag(handle) {
+      let sx, sy, ox, oy, active = false;
+      handle.addEventListener('pointerdown', e => {
+        if (e.target.tagName === 'BUTTON' || fullscreen) return;
+        active = true; sx = e.clientX; sy = e.clientY; ox = box.x; oy = box.y;
+        handle.setPointerCapture(e.pointerId);
+      });
+      handle.addEventListener('pointermove', e => {
+        if (!active) return;
+        box.x = ox + (e.clientX - sx);
+        box.y = oy + (e.clientY - sy);
+        layout();
+      });
+      const end = () => { active = false; };
+      handle.addEventListener('pointerup', end);
+      handle.addEventListener('pointercancel', end);
+    }
+
+    function resizeFrom(grip) {
+      let sx, sy, ow, oh, active = false;
+      grip.addEventListener('pointerdown', e => {
+        if (fullscreen) return;
+        active = true; sx = e.clientX; sy = e.clientY; ow = box.w; oh = box.h;
+        grip.setPointerCapture(e.pointerId);
+        e.stopPropagation();
+      });
+      grip.addEventListener('pointermove', e => {
+        if (!active) return;
+        box.w = Math.max(MIN_W, ow + (e.clientX - sx));
+        box.h = Math.max(MIN_H, oh + (e.clientY - sy));
+        layout();
+      });
+      const end = () => { active = false; };
+      grip.addEventListener('pointerup', end);
+      grip.addEventListener('pointercancel', end);
+    }
+
+    function resizeBy(factor) {
+      if (fullscreen) fullscreen = false;
+      box.w = Math.round(box.w * factor);
+      box.h = Math.round(box.h * factor);
+      layout();
+    }
+
+    function defaultBox() {
+      const w = Math.round(window.innerWidth * 0.6);
+      const h = Math.round(window.innerHeight * 0.75);
+      box = {
+        w, h,
+        x: Math.round((window.innerWidth - w) / 2),
+        y: Math.round((window.innerHeight - h) / 2),
+      };
     }
 
     function show() {
-      ensureOverlay();
-      overlay.style.display = 'flex';
+      ensurePanel();
+      if (!box.w) defaultBox();
+      panel.style.display = 'flex';
+      requestAnimationFrame(layout);
     }
 
     function hide() {
-      if (overlay) overlay.style.display = 'none';
+      if (panel) panel.style.display = 'none';
     }
 
     async function render(project, pagePath) {
@@ -172,8 +301,7 @@ CodHestudio.register({
       const html = await (await handle.getFile()).text();
       const built = await __pvBuild(project.handle, html, pagePath);
       frame.srcdoc = built;
-      const t = document.getElementById('preview-title');
-      if (t) t.textContent = `Vista previa · ${pagePath}`;
+      if (titleEl) titleEl.textContent = `Vista previa · ${pagePath}`;
     }
 
     async function openPreview() {
@@ -214,7 +342,7 @@ CodHestudio.register({
 
     // Al guardar, se refresca solo si la vista previa está abierta
     ctx.on('file:save', async () => {
-      if (!overlay || overlay.style.display === 'none' || !currentPage) return;
+      if (!panel || panel.style.display === 'none' || !currentPage) return;
       const project = ctx.actions.getActiveProject();
       if (!project) return;
       try { await render(project, currentPage); }
@@ -223,8 +351,9 @@ CodHestudio.register({
 
     ctx.cleanup(() => {
       previewBtn.remove();
-      if (overlay) overlay.remove();
-      overlay = null;
+      if (panel) panel.remove();
+      panel = null;
+      body = null;
       frame = null;
     });
   },
