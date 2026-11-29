@@ -12,19 +12,8 @@
 
   <link rel="stylesheet" href="style.css">
   <style>
-    /* Botón "Lobby" (arriba a la derecha) */
-    .lobby-btn {
-      display: inline-flex; align-items: center; gap: 6px;
-      height: 34px; padding: 0 12px; margin-left: 6px;
-      border-radius: 8px; border: 1px solid #475467;
-      background: #302E41; color: #C7BFFF;
-      font: 600 13px Inter, system-ui, sans-serif; cursor: pointer;
-      white-space: nowrap; transition: background .15s, border-color .15s;
-    }
-    .lobby-btn:hover { background: #3D3A54; border-color: #9B8AFB; }
-    .lobby-btn:focus-visible { outline: 2px solid #9B8AFB; outline-offset: 2px; }
-    .lobby-btn svg { width: 16px; height: 16px; flex-shrink: 0; }
-    @media (max-width: 640px) { .lobby-btn span { display: none; } .lobby-btn { padding: 0 9px; } }
+    /* Botón Lobby: mismo estilo que los demás iconos de la barra superior */
+    .topbar-actions .btn-icon svg { width: 15px; height: 15px; }
   </style>
 </head>
 <body>
@@ -74,11 +63,10 @@
       <button id="themeToggle" class="btn-icon" title="Modo oscuro / claro">
         <i data-lucide="moon"></i>
       </button>
-    <button id="lobbyBtn" class="lobby-btn" type="button" title="Volver al lobby">
+    <button id="lobbyBtn" class="btn-icon" type="button" title="Volver al lobby" aria-label="Volver al lobby">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/>
       </svg>
-      <span>Lobby</span>
     </button>
     </div>
   </header>
