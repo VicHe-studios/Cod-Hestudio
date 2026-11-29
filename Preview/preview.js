@@ -1,22 +1,20 @@
 /* =============================================================
    Visualizar Proyectos · Cod-Hestudio
-   - Guarda la lista de proyectos (nombre, logo, página de entrada) en localStorage
-   - Guarda el acceso a cada carpeta en IndexedDB (no se puede guardar en localStorage)
-   - Abre cada proyecto como una web real; su localStorage/sessionStorage queda
-     aislado por proyecto y se conserva entre visitas
+   - Lee automáticamente los proyectos del editor (IndexedDB "cod-hestudio", tienda "projects")
+   - Logo: favicon/logo (png, svg, jpg, webp) de la carpeta; si no hay, el icono del editor
+   - Cada proyecto guarda su localStorage/sessionStorage aparte, de forma persistente
    ============================================================= */
 (function () {
   'use strict';
 
-  const LS_PROJECTS = 'cod-hestudio-visualizar:projects';
+  // Mismos nombres que usa el editor (script.js)
+  const EDITOR_DB = 'cod-hestudio';
+  const EDITOR_DB_VERSION = 1;
+  const EDITOR_STORE = 'projects';
   const LS_THEME = 'cod-hestudio-theme';
-  const DB_NAME = 'cod-hestudio-visualizar';
-  const DB_STORE = 'handles';
-  const MAX_LOGO_BYTES = 150 * 1024;
-  const LOGO_CANDIDATES = [
-    'logo.png', 'logo.svg', 'logo.webp', 'icon.png', 'icon.svg',
-    'favicon.svg', 'favicon.png', 'Sistema/BD_CARGABLE/logo.png'
-  ];
+  const LS_LOGOS = 'cod-hestudio-visualizar:logos';
+  const MAX_LOGO_BYTES = 200 * 1024;
+  const LOGO_NAME = /^(logo|favicon|icon)\.(png|svg|jpe?g|webp)$/i;
   const MIME = {
     png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
     svg: 'image/svg+xml', ico: 'image/x-icon', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf'
@@ -28,22 +26,13 @@
   const runFrame = $('runFrame');
   const toastEl = $('toast');
 
-  let projects = loadProjects();
+  let projects = [];       // { id, name, icon, handle, logo }
+  let logoCache = loadLogoCache();
   let run = null;          // { id, name, entry, handle }
-  let runPage = null;      // ruta de la página mostrada, p. ej. "Sistema/index.html"
-  let navStack = [];       // páginas anteriores para el botón de atrás
+  let runPage = null;
+  let navStack = [];
 
   // ---------------- Utilidades ----------------
-  function loadProjects() {
-    try { return JSON.parse(localStorage.getItem(LS_PROJECTS)) || []; }
-    catch (_) { return []; }
-  }
-  function saveProjects() {
-    localStorage.setItem(LS_PROJECTS, JSON.stringify(projects));
-  }
-  function newId() {
-    return 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  }
   function isLocal(u) {
     return !!u && !/^([a-z][a-z0-9+.-]*:|\/\/|#)/i.test(u.trim());
   }
@@ -58,6 +47,9 @@
     try { return decodeURIComponent(parts.join('/')); }
     catch (_) { return parts.join('/'); }
   }
+  function mimeOf(path) {
+    return MIME[(path.split('.').pop() || '').toLowerCase()] || 'application/octet-stream';
+  }
   function refreshIcons() {
     if (window.lucide) try { lucide.createIcons(); } catch (_) {}
   }
@@ -67,39 +59,57 @@
     clearTimeout(toast._t);
     toast._t = setTimeout(() => { toastEl.className = 'v-toast hidden'; }, 3000);
   }
-  function mimeOf(path) {
-    return MIME[(path.split('.').pop() || '').toLowerCase()] || 'application/octet-stream';
+  function reportError(err) {
+    console.error(err);
+    toast(err && err.message ? err.message : 'Ocurrió un error', true);
   }
+
+  function setThemeColor() {
+    const meta = $('themeColorMeta');
+    if (!meta) return;
+    const color = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim();
+    if (color) meta.setAttribute('content', color);
+  }
+
   function showView(name) {
     viewList.classList.toggle('hidden', name !== 'list');
     viewRun.classList.toggle('hidden', name !== 'run');
     $('vTitle').textContent = name === 'run' && run ? run.name : 'Visualizar Proyectos';
     refreshIcons();
+    setThemeColor();
   }
 
-  // ---------------- IndexedDB (accesos a carpetas) ----------------
-  function openDB() {
+  // ---------------- Lectura de proyectos del editor ----------------
+  function openEditorDB() {
     return new Promise((res, rej) => {
-      const r = indexedDB.open(DB_NAME, 1);
-      r.onupgradeneeded = () => r.result.createObjectStore(DB_STORE);
+      // Misma versión y mismo esquema que el editor, para no romper su base de datos
+      const r = indexedDB.open(EDITOR_DB, EDITOR_DB_VERSION);
+      r.onupgradeneeded = e => {
+        const d = e.target.result;
+        if (!d.objectStoreNames.contains(EDITOR_STORE)) {
+          d.createObjectStore(EDITOR_STORE, { keyPath: 'id' });
+        }
+      };
       r.onsuccess = () => res(r.result);
       r.onerror = () => rej(r.error);
     });
   }
-  async function dbRun(mode, fn) {
-    const db = await openDB();
-    return new Promise((res, rej) => {
-      const tx = db.transaction(DB_STORE, mode);
-      const req = fn(tx.objectStore(DB_STORE));
-      tx.oncomplete = () => { db.close(); res(req ? req.result : undefined); };
-      tx.onerror = () => { db.close(); rej(tx.error); };
-    });
-  }
-  const handleSet = (id, h) => dbRun('readwrite', s => s.put(h, id));
-  const handleGet = id => dbRun('readonly', s => s.get(id));
-  const handleDel = id => dbRun('readwrite', s => s.delete(id));
 
-  // ---------------- Acceso a archivos del proyecto ----------------
+  async function readEditorProjects() {
+    const db = await openEditorDB();
+    try {
+      if (!db.objectStoreNames.contains(EDITOR_STORE)) return [];
+      return await new Promise((res, rej) => {
+        const req = db.transaction(EDITOR_STORE, 'readonly').objectStore(EDITOR_STORE).getAll();
+        req.onsuccess = () => res(req.result || []);
+        req.onerror = () => rej(req.error);
+      });
+    } finally {
+      db.close();
+    }
+  }
+
+  // ---------------- Acceso a archivos ----------------
   async function getFileHandle(root, path) {
     const parts = path.split('/').filter(Boolean);
     const name = parts.pop();
@@ -130,9 +140,44 @@
     }
     return out.sort((a, b) => a.localeCompare(b));
   }
+  // Busca logo.png, favicon.svg, etc. (raíz y hasta 2 niveles)
+  async function findLogoPath(root, prefix = '', depth = 0, out = []) {
+    if (depth > 2 || out.length > 200) return out;
+    for await (const [name, h] of root.entries()) {
+      if (name.startsWith('.') || name === 'node_modules') continue;
+      if (h.kind === 'directory') await findLogoPath(h, prefix + name + '/', depth + 1, out);
+      else if (LOGO_NAME.test(name)) out.push(prefix + name);
+    }
+    return out;
+  }
+  function rankLogo(path) {
+    const name = path.split('/').pop().toLowerCase();
+    const kind = name.startsWith('logo') ? 0 : name.startsWith('favicon') ? 1 : 2;
+    return kind * 100 + path.split('/').length;
+  }
+  async function getLogo(project) {
+    if (project.id in logoCache) return logoCache[project.id];
+    let logo = '';
+    try {
+      const paths = (await findLogoPath(project.handle)).sort((a, b) => rankLogo(a) - rankLogo(b));
+      for (const p of paths) {
+        const url = await readDataURL(project.handle, p);
+        if (url.length <= MAX_LOGO_BYTES * 1.37) { logo = url; break; }
+      }
+    } catch (_) {}
+    logoCache[project.id] = logo;
+    saveLogoCache();
+    return logo;
+  }
+  function loadLogoCache() {
+    try { return JSON.parse(localStorage.getItem(LS_LOGOS)) || {}; }
+    catch (_) { return {}; }
+  }
+  function saveLogoCache() {
+    try { localStorage.setItem(LS_LOGOS, JSON.stringify(logoCache)); } catch (_) {}
+  }
 
   // ---------------- Construcción de la página ----------------
-  // Incrusta CSS, JS, imágenes e iconos locales para que la página funcione sola
   async function inlineCssUrls(css, cssPath, root) {
     const re = /url\(\s*(['"]?)([^'")]+)\1\s*\)/g;
     let out = css;
@@ -184,8 +229,7 @@
     return '<!DOCTYPE html>\n' + doc.documentElement.outerHTML;
   }
 
-  // Añade: (1) localStorage/sessionStorage aislados por proyecto, (2) redirecciones
-  // con window.location pasan por el visualizador para cargar la página del proyecto
+  // (1) localStorage/sessionStorage aislados por proyecto; (2) window.location pasa por el visor
   function instrument(html, projectId) {
     const prefix = JSON.stringify('cdh:' + projectId + ':');
     const shim = '<script>(function(){' +
@@ -204,7 +248,7 @@
       'window.__pvGo=function(u){parent.postMessage({cdhNav:String(u)},"*")};' +
     '})();</script>';
 
-    let out = html
+    const out = html
       .replace(/(?:window\.)?location(?:\.href)?\s*=(?!=)\s*([^;\n]+)/g, 'window.__pvGo($1)')
       .replace(/(?:window\.)?location\.(?:replace|assign)\(([^)]*)\)/g, 'window.__pvGo($1)');
 
@@ -249,6 +293,7 @@
       sel.add(new Option(runPage, runPage));
     }
     sel.value = runPage || '';
+    $('footText').textContent = runPage ? 'Viendo: ' + runPage : '';
   }
 
   async function navigate(path, remember) {
@@ -260,8 +305,7 @@
       runFrame.srcdoc = html;
       syncRunControls();
     } catch (err) {
-      console.error(err);
-      toast('No se pudo abrir ' + path + ': ' + err.message, true);
+      reportError(new Error('No se pudo abrir ' + path + ': ' + err.message));
     }
   }
 
@@ -271,131 +315,85 @@
     syncRunControls();
   }
 
-  // ---------------- Lista de proyectos ----------------
-  async function findLogo(root, entry) {
-    const candidates = [...LOGO_CANDIDATES];
-    try {
-      // Si la página de entrada declara un icono o un logo, se prueba primero
-      const doc = new DOMParser().parseFromString(await readText(root, entry), 'text/html');
-      const decl = doc.querySelector('link[rel~="icon"][href]') || doc.querySelector('img[src*="logo" i]');
-      const v = decl && (decl.getAttribute('href') || decl.getAttribute('src'));
-      if (isLocal(v)) candidates.unshift(resolvePath(entry, v));
-    } catch (_) {}
-
-    for (const p of candidates) {
-      try {
-        const url = await readDataURL(root, p);
-        if (url.length <= MAX_LOGO_BYTES * 1.37) return url;
-      } catch (_) {}
-    }
-    return null;
-  }
-
+  // ---------------- Lista ----------------
   function renderList() {
     const grid = $('projectGrid');
     grid.innerHTML = '';
     $('emptyState').classList.toggle('hidden', projects.length > 0);
+    $('countText').textContent = projects.length
+      ? projects.length + (projects.length === 1 ? ' proyecto' : ' proyectos')
+      : '';
 
     for (const p of projects) {
-      const card = document.createElement('article');
-      card.className = 'v-card';
-      card.tabIndex = 0;
-      card.setAttribute('role', 'button');
+      const tile = document.createElement('button');
+      tile.type = 'button';
+      tile.className = 'v-tile';
+      tile.title = p.name;
 
-      const logo = document.createElement('div');
-      logo.className = 'v-logo';
+      const art = document.createElement('div');
+      art.className = 'v-tile-art';
+      art.innerHTML = `<i data-lucide="${p.icon || 'folder'}"></i>`;
+      tile.appendChild(art);
+
       if (p.logo) {
         const img = new Image();
-        img.src = p.logo;
         img.alt = '';
-        logo.appendChild(img);
-      } else {
-        logo.textContent = (p.name.trim()[0] || '?').toUpperCase();
+        img.src = p.logo;
+        tile.appendChild(img);
       }
 
-      const info = document.createElement('div');
-      info.className = 'v-card-info';
-      const name = document.createElement('h3');
-      name.textContent = p.name;
-      const sub = document.createElement('small');
-      sub.textContent = 'Entrada: ' + p.entry;
-      info.append(name, sub);
+      const cap = document.createElement('div');
+      cap.className = 'v-tile-caption';
+      const h = document.createElement('h3');
+      h.textContent = p.name;
+      const small = document.createElement('small');
+      small.textContent = p.entry || 'index.html';
+      cap.append(h, small);
+      tile.appendChild(cap);
 
-      const del = document.createElement('button');
-      del.type = 'button';
-      del.className = 'v-icon-btn v-del';
-      del.title = 'Quitar proyecto';
-      del.innerHTML = '<i data-lucide="trash-2"></i>';
-      del.addEventListener('click', ev => { ev.stopPropagation(); removeProject(p); });
-
-      card.append(logo, info, del);
-      card.addEventListener('click', () => openProject(p).catch(reportError));
-      card.addEventListener('keydown', ev => { if (ev.key === 'Enter') openProject(p).catch(reportError); });
-      grid.appendChild(card);
+      tile.addEventListener('click', () => openProject(p).catch(reportError));
+      grid.appendChild(tile);
     }
     refreshIcons();
   }
 
-  function reportError(err) {
-    console.error(err);
-    toast(err && err.message ? err.message : 'Ocurrió un error', true);
-  }
+  async function loadProjects() {
+    let records = [];
+    try { records = await readEditorProjects(); }
+    catch (err) { console.error(err); }
 
-  async function addProject() {
-    if (!window.showDirectoryPicker) {
-      toast('Para añadir proyectos usa Chrome o Edge en escritorio', true);
-      return;
-    }
-
-    let handle;
-    try {
-      handle = await window.showDirectoryPicker({ mode: 'readwrite' });
-    } catch (e) {
-      if (e.name !== 'AbortError') reportError(e);
-      return;
-    }
-
-    const name = (prompt('Nombre del proyecto', handle.name) || '').trim();
-    if (!name) return;
-
-    const pages = await listHtml(handle).catch(() => []);
-    const entry = pages.includes('index.html')
-      ? 'index.html'
-      : (pages.find(p => !p.includes('/')) || pages[0]);
-    if (!entry) {
-      toast('No encontré ningún archivo .html en esa carpeta', true);
-      return;
-    }
-
-    const logo = await findLogo(handle, entry);
-    const id = newId();
-    await handleSet(id, handle);
-    projects.push({ id, name, entry, logo, addedAt: Date.now() });
-    saveProjects();
+    projects = records.map(r => ({
+      id: r.id, name: r.name || 'Proyecto', icon: r.icon || 'folder', handle: r.handle, logo: '', entry: null
+    }));
     renderList();
-    toast('Proyecto añadido');
+
+    // Logos y página de entrada se completan en segundo plano
+    for (const p of projects) {
+      const [logo, pages] = await Promise.all([
+        getLogo(p),
+        listHtml(p.handle).catch(() => [])
+      ]);
+      p.logo = logo;
+      p.entry = pages.includes('index.html') ? 'index.html' : (pages.find(x => !x.includes('/')) || pages[0] || 'index.html');
+      renderList();
+    }
   }
 
+  // ---------------- Abrir proyecto ----------------
   async function openProject(p) {
-    const handle = await handleGet(p.id);
-    if (!handle) {
-      toast('Este proyecto ya no tiene acceso. Quítalo y vuelve a añadirlo.', true);
-      return;
-    }
-
-    let perm = await handle.queryPermission({ mode: 'readwrite' });
-    if (perm !== 'granted') perm = await handle.requestPermission({ mode: 'readwrite' });
+    let perm = await p.handle.queryPermission({ mode: 'readwrite' });
+    if (perm !== 'granted') perm = await p.handle.requestPermission({ mode: 'readwrite' });
     if (perm !== 'granted') {
-      toast('Sin permiso para leer la carpeta', true);
+      toast('Sin permiso para leer la carpeta. Ábrela en el editor y vuelve a intentar.', true);
       return;
     }
 
-    run = { id: p.id, name: p.name, entry: p.entry, handle };
+    run = { id: p.id, name: p.name, entry: p.entry, handle: p.handle };
     runPage = null;
     navStack = [];
     $('runName').textContent = p.name;
 
-    const pages = await listHtml(handle).catch(() => []);
+    const pages = await listHtml(p.handle).catch(() => []);
     const sel = $('pageSelect');
     sel.innerHTML = '';
     for (const page of (pages.length ? pages : [p.entry])) sel.add(new Option(page, page));
@@ -412,74 +410,37 @@
     showView('list');
   }
 
-  async function removeProject(p) {
-    const ok = confirm(
-      '¿Quitar "' + p.name + '" de la lista?\n\n' +
-      'También se borrarán los datos guardados de este proyecto en este navegador.'
-    );
-    if (!ok) return;
-    projects = projects.filter(x => x.id !== p.id);
-    saveProjects();
-    await handleDel(p.id).catch(() => {});
-    clearProjectStorage(p.id);
-    renderList();
-    toast('Proyecto quitado');
-  }
-
-  function clearProjectStorage(id) {
-    const prefix = 'cdh:' + id + ':';
-    for (const store of [localStorage, sessionStorage]) {
-      const keys = [];
-      for (let i = 0; i < store.length; i++) {
-        const k = store.key(i);
-        if (k && k.startsWith(prefix)) keys.push(k);
-      }
-      keys.forEach(k => store.removeItem(k));
-    }
-  }
-
   // ---------------- Tema y pantalla completa ----------------
   function toggleTheme() {
     const dark = !document.documentElement.classList.contains('dark');
     document.documentElement.classList.toggle('dark', dark);
     try { localStorage.setItem(LS_THEME, dark ? 'dark' : 'light'); } catch (_) {}
+    setThemeColor();
   }
 
   function toggleFullscreen() {
     if (!document.fullscreenElement) {
-      viewRun.requestFullscreen && viewRun.requestFullscreen();
-    } else {
-      document.exitFullscreen && document.exitFullscreen();
+      if (viewRun.requestFullscreen) viewRun.requestFullscreen();
+    } else if (document.exitFullscreen) {
+      document.exitFullscreen();
     }
   }
 
   // ---------------- Inicio ----------------
   function init() {
-    $('btnAdd').addEventListener('click', () => addProject().catch(reportError));
     $('btnTheme').addEventListener('click', toggleTheme);
     $('btnBack').addEventListener('click', closeRun);
     $('btnBackPage').addEventListener('click', goBack);
     $('btnReload').addEventListener('click', () => { if (run) navigate(runPage, false); });
     $('pageSelect').addEventListener('change', e => navigate(e.target.value, true));
-    $('btnClear').addEventListener('click', () => {
-      if (!run) return;
-      if (!confirm('¿Borrar los datos guardados de este proyecto?')) return;
-      clearProjectStorage(run.id);
-      navigate(runPage, false);
-      toast('Datos del proyecto borrados');
-    });
     $('btnFull').addEventListener('click', toggleFullscreen);
 
     runFrame.addEventListener('load', attachLinks);
     window.addEventListener('message', onNavMessage);
-
-    if (!window.showDirectoryPicker) {
-      $('btnAdd').title = 'Requiere Chrome o Edge en escritorio';
-    }
-
-    renderList();
-    showView('list');
     window.addEventListener('load', refreshIcons);
+
+    showView('list');
+    loadProjects();
   }
 
   document.addEventListener('DOMContentLoaded', init);
