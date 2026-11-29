@@ -20,7 +20,7 @@
   --r-lg: 12px;
   --sh-xs: 0 1px 2px rgba(16,24,40,0.05);
   --font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --sidebar-width: 220px;
+  --sidebar-width: 128px;
   color-scheme: light;
 }
 html.dark {
@@ -103,8 +103,8 @@ body { font-family: var(--font); color: var(--text); -webkit-font-smoothing: ant
   display: flex; flex-direction: column; gap: 2px;
 }
 .project-item {
-  display: flex; align-items: center; gap: 8px;
-  padding: 8px 10px; border-radius: var(--r-sm);
+  display: flex; align-items: center; gap: 6px;
+  padding: 8px 8px; border-radius: var(--r-sm);
   border: 1px solid transparent;
   font-size: 0.82rem; font-weight: 500; color: var(--text-secondary);
   cursor: pointer; min-width: 0;
