@@ -42,13 +42,9 @@
 
   <main class="v-main">
 
-    <!-- LISTA: proyectos tomados automáticamente del editor -->
+    <!-- LISTA: publicaciones 1:1 con los proyectos del editor -->
     <section id="viewList" class="v-list-view">
-      <div class="v-list-head">
-        <p class="v-note">Tus proyectos del editor aparecen aquí automáticamente.</p>
-        <span id="countText" class="v-count"></span>
-      </div>
-      <div id="projectGrid" class="v-grid"></div>
+      <div id="projectFeed" class="v-feed"></div>
       <div id="emptyState" class="v-empty hidden">
         <i data-lucide="folder-open"></i>
         <p>Aún no hay proyectos</p>
@@ -62,18 +58,18 @@
         <button id="btnBack" class="v-icon-btn" type="button" title="Volver a la lista"><i data-lucide="chevron-left"></i></button>
         <span id="runName" class="v-run-name"></span>
         <select id="pageSelect" class="v-select" title="Página"></select>
-        <button id="btnBackPage" class="v-icon-btn" type="button" title="Página anterior" disabled><i data-lucide="undo-2"></i></button>
+        <button id="btnBackPage" class="v-icon-btn" type="button" title="Página anterior"><i data-lucide="undo-2"></i></button>
         <button id="btnReload" class="v-icon-btn" type="button" title="Recargar"><i data-lucide="rotate-cw"></i></button>
-        <button id="btnFull" class="v-icon-btn" type="button" title="Pantalla completa"><i data-lucide="maximize"></i></button>
       </div>
       <iframe id="runFrame" class="v-frame" title="Proyecto"></iframe>
-      <!-- Barra inferior fija: evita que el color de la barra del sistema cambie al entrar -->
-      <footer class="v-foot">
-        <span id="footText"></span>
-      </footer>
     </section>
 
   </main>
+
+  <!-- Barra inferior fija: siempre visible, no cambia de color al entrar a un proyecto -->
+  <footer class="v-foot">
+    <span id="footText"></span>
+  </footer>
 
   <div id="toast" class="v-toast hidden"></div>
 </div>
