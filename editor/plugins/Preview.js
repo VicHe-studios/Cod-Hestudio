@@ -1,9 +1,9 @@
 /* =========================================================
    Plugin: Preview
-   Abre la página HTML del proyecto en una ventana aparte.
+   Muestra la página HTML del proyecto en una capa dentro de
+   la misma app (sin popups, funciona en la APK y en el navegador).
    CSS, JS e imágenes locales se incrustan para que se vea
    completa. Se actualiza sola cada vez que guardas.
-   Requiere permitir popups para este sitio.
    ========================================================= */
 
 const __pvTagRe = /<script\b[^>]*\ssrc=["'][^"']+["'][^>]*>\s*<\/script>|<link\b[^>]*>|<img\b[^>]*>/gi;
@@ -94,11 +94,12 @@ CodHestudio.register({
   id: 'preview',
   name: 'Preview',
   icon: 'app-window',
-  description: 'Abre el proyecto en una ventana de vista previa y la actualiza al guardar.',
-  version: '1.0.0',
+  description: 'Muestra el proyecto en una vista previa dentro de la app y la actualiza al guardar.',
+  version: '1.1.0',
 
   activate(ctx) {
-    let win = null;
+    let overlay = null;
+    let frame = null;
     let currentPage = null;
 
     function pickPage(project) {
@@ -112,14 +113,67 @@ CodHestudio.register({
       return firstHtml ? firstHtml.path : null;
     }
 
-    async function writeInto(w, project, pagePath) {
+    function ensureOverlay() {
+      if (overlay) return;
+
+      overlay = document.createElement('div');
+      overlay.id = 'preview-overlay';
+      overlay.style.cssText = [
+        'position:fixed', 'inset:0', 'z-index:2000',
+        'display:none', 'flex-direction:column',
+        'background:#0C111D'
+      ].join(';');
+
+      const bar = document.createElement('div');
+      bar.style.cssText = [
+        'display:flex', 'align-items:center', 'gap:10px',
+        'padding:8px 12px', 'background:#161B26',
+        'border-bottom:1px solid #333741', 'color:#F5F5F6',
+        'font:600 13px Inter,system-ui,sans-serif', 'flex-shrink:0'
+      ].join(';');
+
+      const title = document.createElement('span');
+      title.id = 'preview-title';
+      title.style.cssText = 'flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+      title.textContent = 'Vista previa';
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.textContent = 'Cerrar';
+      closeBtn.style.cssText = [
+        'padding:7px 14px', 'border-radius:8px', 'border:1px solid #475467',
+        'background:#1F242F', 'color:#F5F5F6', 'font:500 13px Inter,system-ui,sans-serif',
+        'cursor:pointer'
+      ].join(';');
+      closeBtn.addEventListener('click', hide);
+
+      bar.append(title, closeBtn);
+
+      frame = document.createElement('iframe');
+      frame.setAttribute('title', 'Vista previa');
+      frame.style.cssText = 'flex:1;width:100%;border:0;background:#fff';
+
+      overlay.append(bar, frame);
+      document.body.appendChild(overlay);
+    }
+
+    function show() {
+      ensureOverlay();
+      overlay.style.display = 'flex';
+    }
+
+    function hide() {
+      if (overlay) overlay.style.display = 'none';
+    }
+
+    async function render(project, pagePath) {
       const handle = await __pvResolveFile(project.handle, pagePath);
-      if (!handle) return;
+      if (!handle) throw new Error(`No se encuentra ${pagePath}`);
       const html = await (await handle.getFile()).text();
       const built = await __pvBuild(project.handle, html, pagePath);
-      w.document.open();
-      w.document.write(built);
-      w.document.close();
+      frame.srcdoc = built;
+      const t = document.getElementById('preview-title');
+      if (t) t.textContent = `Vista previa · ${pagePath}`;
     }
 
     async function openPreview() {
@@ -135,19 +189,10 @@ CodHestudio.register({
         return;
       }
 
-      // Se abre la ventana antes de leer archivos para no perder el clic del usuario
-      if (!win || win.closed) {
-        win = window.open('', 'cod-preview', 'width=1040,height=720');
-        if (!win) {
-          ctx.actions.setStatus('El navegador bloqueó la ventana. Permite popups para este sitio', true);
-          return;
-        }
-      }
-
       currentPage = pagePath;
+      show();
       try {
-        await writeInto(win, project, pagePath);
-        win.document.title = `Vista previa · ${pagePath}`;
+        await render(project, pagePath);
         ctx.actions.setStatus(`Vista previa: ${pagePath}`);
       } catch (err) {
         console.error(err);
@@ -155,7 +200,7 @@ CodHestudio.register({
       }
     }
 
-    // Botón de ejecución en la barra inferior, como primer botón del grupo
+    // Botón de vista previa, primero en el grupo de la barra inferior
     const actionsBox = document.querySelector('.statusbar-actions');
     const previewBtn = document.createElement('button');
     previewBtn.type = 'button';
@@ -167,18 +212,20 @@ CodHestudio.register({
     if (actionsBox) actionsBox.insertBefore(previewBtn, actionsBox.firstChild);
     if (window.lucide) lucide.createIcons();
 
+    // Al guardar, se refresca solo si la vista previa está abierta
     ctx.on('file:save', async () => {
-      if (!win || win.closed || !currentPage) return;
+      if (!overlay || overlay.style.display === 'none' || !currentPage) return;
       const project = ctx.actions.getActiveProject();
       if (!project) return;
-      try { await writeInto(win, project, currentPage); }
+      try { await render(project, currentPage); }
       catch (err) { console.error(err); }
     });
 
     ctx.cleanup(() => {
       previewBtn.remove();
-      if (win && !win.closed) win.close();
-      win = null;
+      if (overlay) overlay.remove();
+      overlay = null;
+      frame = null;
     });
   },
 });
