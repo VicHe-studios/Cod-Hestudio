@@ -23,6 +23,10 @@
   </script>
   <link rel="stylesheet" href="style.css">
   <script src="https://unpkg.com/lucide@0.451.0/dist/umd/lucide.min.js"></script>
+  <style>
+    /* Tercera tarjeta (Visualizar Proyectos) ocupa todo el ancho de la cuadrícula */
+    .c-options > .c-card:last-child { grid-column: 1 / -1; }
+  </style>
 </head>
 <body>
 
@@ -100,6 +104,17 @@
       </div>
       <span class="c-card-arrow"><i data-lucide="arrow-right"></i></span>
     </a>
+
+    <a class="c-card c-card--link" href="Preview/index.html">
+      <div class="c-card-icon c-card-icon--blue">
+        <i data-lucide="monitor-play"></i>
+      </div>
+      <div class="c-card-body">
+        <h2 class="c-card-title">Visualizar Proyectos</h2>
+        <p class="c-card-desc">Abre tus proyectos guardados con su nombre y logo, y pruébalos como una web real. Lo que guardan (localStorage, sesión) se conserva entre visitas.</p>
+      </div>
+      <span class="c-card-arrow"><i data-lucide="arrow-right"></i></span>
+    </a>
   </section>
 
   <!-- PRINCIPIOS -->
@@ -128,6 +143,7 @@
     <div class="c-footer-links">
       <a href="editor/index.html">Editor</a>
       <a href="sobre/index.html">Sobre nosotros</a>
+      <a href="Preview/index.html">Visualizar Proyectos</a>
     </div>
   </footer>
 
