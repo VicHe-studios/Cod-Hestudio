@@ -407,9 +407,23 @@
     setThemeColor();
   }
 
+  // ---------------- Lista lateral visible u oculta ----------------
+  function setSidebar(open) {
+    document.querySelector('.workspace').classList.toggle('sb-hidden', !open);
+    const b = $('btnSidebar');
+    b.innerHTML = `<i data-lucide="${open ? 'eye' : 'eye-off'}"></i>`;
+    b.title = open ? 'Ocultar proyectos' : 'Mostrar proyectos';
+    try { localStorage.setItem('cod-hestudio-visualizar:sidebar', open ? '1' : '0'); } catch (_) {}
+    refreshIcons();
+  }
+
   // ---------------- Inicio ----------------
   function init() {
     $('btnTheme').addEventListener('click', toggleTheme);
+    $('btnSidebar').addEventListener('click', () => {
+      setSidebar(document.querySelector('.workspace').classList.contains('sb-hidden'));
+    });
+    setSidebar(localStorage.getItem('cod-hestudio-visualizar:sidebar') !== '0');
     $('btnBack').addEventListener('click', closeRun);
     $('btnBackPage').addEventListener('click', () => {
       try { runFrame.contentWindow.history.back(); } catch (_) {}
