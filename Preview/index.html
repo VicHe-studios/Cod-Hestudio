@@ -4,15 +4,15 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#FFFFFF" id="themeColorMeta">
-  <title>Visualizar Proyectos · Cod-Hestudio</title>
+  <title>Visualizar · Cod-Hestudio</title>
   <link rel="icon" type="image/svg+xml" href="../editor/favicon.svg">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 
   <script>
-    // Mismo modo claro/oscuro que el lobby y el editor
+    // Mismo modo claro/oscuro que el lobby y el editor (clave cod-hestudio-theme)
     (function () {
       try {
         if (localStorage.getItem('cod-hestudio-theme') === 'dark') {
@@ -26,52 +26,79 @@
 </head>
 <body>
 
-<div class="v-app">
+<div id="app">
 
-  <header class="v-top">
-    <a class="v-back" href="../index.html" title="Volver al lobby">
-      <i data-lucide="arrow-left"></i><span>Lobby</span>
-    </a>
-    <div class="v-title" id="vTitle">Visualizar Proyectos</div>
-    <div class="v-actions">
-      <button id="btnTheme" class="v-icon-btn" type="button" title="Modo oscuro / claro">
-        <i data-lucide="moon"></i>
-      </button>
+  <!-- TOPBAR: mismo esquema que el editor -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">
+        <svg class="brand-icon" width="22" height="22" xmlns="http://www.w3.org/2000/svg" viewBox="1 1 30 30" aria-hidden="true" style="display:block">
+          <rect x="3.2" y="4.6" width="25.6" height="17" rx="2.6" fill="none" stroke="#FFFFFF" stroke-width="2.4"/>
+          <path d="M16 21.6 V25.4" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round"/>
+          <path d="M10.8 26.6 H21.2" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round"/>
+          <g fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linejoin="miter" stroke-linecap="butt">
+            <path d="M9.8 8.4 V17.6 M14.2 8.4 V17.6 M9.8 13 H14.2"/>
+            <path d="M22.8 9.5 H18.4 V16.5 H22.8 M18.4 13 H21.8"/>
+          </g>
+        </svg>
+      </span>
+      <div class="brand-text">
+        <h1>Visualizar</h1>
+        <span id="vTitle">Proyectos del editor</span>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <a class="btn-icon" href="../index.html" title="Volver al lobby"><i data-lucide="house"></i></a>
+      <button id="btnTheme" class="btn-icon" type="button" title="Modo oscuro / claro"><i data-lucide="moon"></i></button>
     </div>
   </header>
 
-  <main class="v-main">
+  <div class="workspace">
 
-    <!-- LISTA: publicaciones 1:1 con los proyectos del editor -->
-    <section id="viewList" class="v-list-view">
-      <div id="projectFeed" class="v-feed"></div>
-      <div id="emptyState" class="v-empty hidden">
-        <i data-lucide="folder-open"></i>
-        <p>Aún no hay proyectos</p>
-        <small>Crea uno en el editor y aparecerá aquí.</small>
+    <!-- SIDEBAR: mismos proyectos que el editor -->
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <span class="sidebar-title">Proyectos</span>
       </div>
-    </section>
+      <ul id="projectsList" class="projects-list"></ul>
+    </aside>
 
-    <!-- PROYECTO ABIERTO -->
-    <section id="viewRun" class="v-run-view hidden">
-      <div class="v-runbar">
-        <button id="btnBack" class="v-icon-btn" type="button" title="Volver a la lista"><i data-lucide="chevron-left"></i></button>
-        <span id="runName" class="v-run-name"></span>
-        <select id="pageSelect" class="v-select" title="Página"></select>
-        <button id="btnBackPage" class="v-icon-btn" type="button" title="Página anterior"><i data-lucide="undo-2"></i></button>
-        <button id="btnReload" class="v-icon-btn" type="button" title="Recargar"><i data-lucide="rotate-cw"></i></button>
-      </div>
-      <iframe id="runFrame" class="v-frame" title="Proyecto"></iframe>
-    </section>
+    <!-- ÁREA PRINCIPAL -->
+    <main class="content">
 
-  </main>
+      <!-- Vista de publicaciones -->
+      <section id="viewList" class="list-view">
+        <div id="projectFeed" class="feed"></div>
+        <div id="emptyState" class="empty hidden">
+          <i data-lucide="folder-open"></i>
+          <p>Aún no hay proyectos</p>
+          <small>Crea uno en el editor y aparecerá aquí.</small>
+        </div>
+      </section>
 
-  <!-- Barra inferior fija: siempre visible, no cambia de color al entrar a un proyecto -->
-  <footer class="v-foot">
+      <!-- Proyecto abierto -->
+      <section id="viewRun" class="run-view hidden">
+        <div class="tabs-bar">
+          <button id="btnBack" class="tab-btn" type="button" title="Volver a las publicaciones"><i data-lucide="layout-grid"></i></button>
+          <span id="runName" class="tab-name"></span>
+          <select id="pageSelect" class="page-select" title="Página"></select>
+          <button id="btnBackPage" class="tab-btn" type="button" title="Página anterior"><i data-lucide="undo-2"></i></button>
+          <button id="btnReload" class="tab-btn" type="button" title="Recargar"><i data-lucide="rotate-cw"></i></button>
+        </div>
+        <iframe id="runFrame" class="run-frame" title="Proyecto"></iframe>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- STATUSBAR: mismo alto y tipografía que el editor -->
+  <footer class="statusbar">
     <span id="footText"></span>
+    <span class="status-right">Visualizar</span>
   </footer>
 
-  <div id="toast" class="v-toast hidden"></div>
+  <div id="toast" class="toast hidden"></div>
 </div>
 
 <script src="preview.js"></script>
