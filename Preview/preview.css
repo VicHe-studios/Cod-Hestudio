@@ -303,3 +303,17 @@ body { font-family: var(--font); color: var(--text); -webkit-font-smoothing: ant
   .sidebar { display: none; }
   .top-row .sb-head { flex: 1; border-right: 0; }
 }
+
+/* Semi-barra: borde inferior visible y separación clara de la barra superior */
+.top-row { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border-strong); }
+.sb-head, .content-head { border-bottom: 0; }
+
+/* Iconos de las apps: siempre del mismo tamaño, aunque la lista se esté deslizando */
+.project-item { flex: 0 0 auto; }
+.project-item img, .project-item svg {
+  width: 22px !important; height: 22px !important;
+  min-width: 22px !important; max-width: 22px !important;
+  flex: 0 0 22px;
+}
+.project-item svg { padding: 3px; box-sizing: border-box; }
+.projects-list { flex-shrink: 0; }
