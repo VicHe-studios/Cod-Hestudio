@@ -3,7 +3,6 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#FFFFFF" id="themeColorMeta">
   <title>Visualizar · Cod-Hestudio</title>
   <link rel="icon" type="image/svg+xml" href="../editor/favicon.svg">
 
@@ -17,12 +16,11 @@
       try {
         if (localStorage.getItem('cod-hestudio-theme') === 'dark') {
           document.documentElement.classList.add('dark');
-          document.getElementById('themeColorMeta').setAttribute('content', '#161B26');
         }
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="preview.css">
+  <link rel="stylesheet" href="preview.css?v=4">
   <script src="https://unpkg.com/lucide@0.451.0/dist/umd/lucide.min.js"></script>
 </head>
 <body>
@@ -107,6 +105,6 @@
   <div id="toast" class="toast hidden"></div>
 </div>
 
-<script src="preview.js"></script>
+<script src="preview.js?v=4"></script>
 </body>
 </html>
