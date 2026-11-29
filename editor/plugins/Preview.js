@@ -95,7 +95,7 @@ CodHestudio.register({
   name: 'Preview',
   icon: 'app-window',
   description: 'Vista previa flotante con formatos 16:9, 9:16 y 1:1. Se mueve, se redimensiona y el contenido se escala para verse completo.',
-  version: '1.3.1',
+  version: '1.4.0',
 
   activate(ctx) {
     // Formatos: el lienzo tiene la proporción real, así la página se renderiza en vertical u horizontal de verdad
@@ -117,6 +117,8 @@ CodHestudio.register({
     let currentPage = null;
     let fullscreen = false;
     let ratio = '16:9';
+    let navStack = [];
+    let backBtn = null;
     let box = { x: 0, y: 0, w: 0, h: 0 };
 
     function pickPage(project) {
@@ -231,12 +233,15 @@ CodHestudio.register({
         ratioGroup.appendChild(b);
       }
 
+      backBtn = button('←', 'Página anterior', goBack);
+      backBtn.style.display = 'none';
+
       const zoomOut = button('−', 'Ventana más pequeña', () => resizeBy(0.85));
       const zoomIn = button('+', 'Ventana más grande', () => resizeBy(1.15));
       const full = button('⛶', 'Pantalla completa', () => { fullscreen = !fullscreen; layout(); });
       const close = button('Cerrar', 'Cerrar vista previa', hide);
 
-      title.append(titleEl, ratioGroup, zoomOut, zoomIn, full, close);
+      title.append(backBtn, titleEl, ratioGroup, zoomOut, zoomIn, full, close);
       drag(title);
 
       body = document.createElement('div');
@@ -244,6 +249,8 @@ CodHestudio.register({
 
       frame = document.createElement('iframe');
       frame.setAttribute('title', 'Vista previa');
+      // Cada vez que cargue una página, conecta sus enlaces a las páginas del proyecto
+      frame.addEventListener('load', attachLinks);
       frame.style.cssText = [
         'position:absolute', 'top:0', 'left:0', 'border:0', 'background:#fff',
         'transform-origin:0 0'
@@ -345,6 +352,71 @@ CodHestudio.register({
       if (panel) panel.style.display = 'none';
     }
 
+    // Convierte un enlace relativo en una ruta dentro del proyecto
+    function resolveHref(from, href) {
+      const clean = href.split('#')[0].split('?')[0];
+      const parts = clean.startsWith('/') ? [] : from.split('/').slice(0, -1);
+      for (const seg of clean.replace(/^\/+/, '').split('/')) {
+        if (!seg || seg === '.') continue;
+        if (seg === '..') parts.pop();
+        else parts.push(seg);
+      }
+      return decodeURIComponent(parts.join('/'));
+    }
+
+    function updateBack() {
+      if (backBtn) backBtn.style.display = navStack.length ? 'inline-flex' : 'none';
+    }
+
+    async function go(path, remember) {
+      const project = ctx.actions.getActiveProject();
+      if (!project) return;
+      try {
+        await render(project, path);
+        if (remember && currentPage) navStack.push(currentPage);
+        currentPage = path;
+        updateBack();
+        ctx.actions.setStatus(`Vista previa: ${path}`);
+      } catch (err) {
+        console.error(err);
+        ctx.actions.setStatus(`No se pudo abrir ${path}: ${err.message}`, true);
+      }
+    }
+
+    function goBack() {
+      const prev = navStack.pop();
+      if (prev) go(prev, false);
+      updateBack();
+    }
+
+    // Intercepta los clics en enlaces del HTML para navegar entre páginas del proyecto
+    function attachLinks() {
+      const doc = frame && frame.contentDocument;
+      if (!doc || doc.__pvLinks) return;
+      doc.__pvLinks = true;
+
+      doc.addEventListener('click', e => {
+        const a = e.target.closest && e.target.closest('a[href]');
+        if (!a) return;
+        const href = a.getAttribute('href');
+        if (!href || href.startsWith('#')) return;
+
+        e.preventDefault();
+
+        if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('//')) {
+          ctx.actions.setStatus('Los enlaces externos no se abren en la vista previa', true);
+          return;
+        }
+
+        const target = resolveHref(currentPage, href);
+        if (!/\.html?$/i.test(target)) {
+          ctx.actions.setStatus('Solo se navega entre páginas HTML del proyecto', true);
+          return;
+        }
+        go(target, true);
+      }, true);
+    }
+
     async function render(project, pagePath) {
       const handle = await __pvResolveFile(project.handle, pagePath);
       if (!handle) throw new Error(`No se encuentra ${pagePath}`);
@@ -368,6 +440,8 @@ CodHestudio.register({
       }
 
       currentPage = pagePath;
+      navStack = [];
+      updateBack();
       show();
       try {
         await render(project, pagePath);
