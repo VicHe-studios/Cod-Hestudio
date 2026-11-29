@@ -56,9 +56,9 @@
   }
   function toast(msg, isErr) {
     toastEl.textContent = msg;
-    toastEl.className = 'v-toast' + (isErr ? ' err' : '');
+    toastEl.className = 'toast' + (isErr ? ' err' : '');
     clearTimeout(toast._t);
-    toast._t = setTimeout(() => { toastEl.className = 'v-toast hidden'; }, 3000);
+    toast._t = setTimeout(() => { toastEl.className = 'toast hidden'; }, 3000);
   }
   function reportError(err) {
     console.error(err);
@@ -73,9 +73,36 @@
   function showView(name) {
     viewList.classList.toggle('hidden', name !== 'list');
     viewRun.classList.toggle('hidden', name !== 'run');
-    $('vTitle').textContent = name === 'run' && run ? run.name : 'Visualizar Proyectos';
+    $('vTitle').textContent = name === 'run' && run ? run.name : 'Proyectos del editor';
+    renderSidebar();
     refreshIcons();
     setThemeColor();
+  }
+
+  // Lista lateral: mismos proyectos que el editor (220px, como su barra de Proyectos)
+  function renderSidebar() {
+    const ul = $('projectsList');
+    if (!ul) return;
+    ul.innerHTML = '';
+    for (const p of projects) {
+      const li = document.createElement('li');
+      li.className = 'project-item' + (run && run.id === p.id ? ' active' : '');
+      li.title = p.name;
+      if (p.logo) {
+        const im = new Image();
+        im.alt = '';
+        im.src = p.logo;
+        li.appendChild(im);
+      } else {
+        li.innerHTML = `<i data-lucide="${p.icon || 'folder'}"></i>`;
+      }
+      const label = document.createElement('span');
+      label.textContent = p.name;
+      li.appendChild(label);
+      li.addEventListener('click', () => openProject(p).catch(reportError));
+      ul.appendChild(li);
+    }
+    refreshIcons();
   }
 
   // ---------------- Proyectos del editor ----------------
@@ -248,13 +275,13 @@
 
     for (const p of projects) {
       const post = document.createElement('article');
-      post.className = 'v-post';
+      post.className = 'post';
 
       // Cabecera: avatar + nombre
       const head = document.createElement('div');
-      head.className = 'v-post-head';
+      head.className = 'post-head';
       const avatar = document.createElement('div');
-      avatar.className = 'v-avatar';
+      avatar.className = 'avatar';
       if (p.logo) {
         const im = new Image();
         im.alt = '';
@@ -264,7 +291,7 @@
         avatar.innerHTML = `<i data-lucide="${p.icon || 'folder'}"></i>`;
       }
       const meta = document.createElement('div');
-      meta.className = 'v-post-meta';
+      meta.className = 'post-meta';
       const name = document.createElement('strong');
       name.textContent = p.name;
       const sub = document.createElement('span');
@@ -275,21 +302,21 @@
       // Imagen 1:1
       const media = document.createElement('button');
       media.type = 'button';
-      media.className = 'v-media';
+      media.className = 'media';
       media.title = 'Abrir ' + p.name;
       if (p.logo) {
         const bg = new Image();
-        bg.className = 'v-media-bg';
+        bg.className = 'media-bg';
         bg.alt = '';
         bg.src = p.logo;
         const fg = new Image();
-        fg.className = 'v-media-fg';
+        fg.className = 'media-fg';
         fg.alt = p.name;
         fg.src = p.logo;
         media.append(bg, fg);
       } else {
         const art = document.createElement('div');
-        art.className = 'v-media-art';
+        art.className = 'media-art';
         art.innerHTML = `<i data-lucide="${p.icon || 'folder'}"></i>`;
         media.appendChild(art);
       }
@@ -297,13 +324,13 @@
 
       // Pie: archivo de entrada + botón abrir
       const actions = document.createElement('div');
-      actions.className = 'v-post-actions';
+      actions.className = 'post-actions';
       const file = document.createElement('span');
-      file.className = 'v-file';
+      file.className = 'post-file';
       file.textContent = p.entry || 'index.html';
       const open = document.createElement('button');
       open.type = 'button';
-      open.className = 'v-open';
+      open.className = 'open-btn';
       open.innerHTML = '<i data-lucide="play"></i><span>Abrir</span>';
       open.addEventListener('click', () => openProject(p).catch(reportError));
       actions.append(file, open);
