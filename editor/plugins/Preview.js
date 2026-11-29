@@ -95,7 +95,7 @@ CodHestudio.register({
   name: 'Preview',
   icon: 'app-window',
   description: 'Vista previa flotante con formatos 16:9, 9:16 y 1:1. Se mueve, se redimensiona y el contenido se escala para verse completo.',
-  version: '1.3.0',
+  version: '1.3.1',
 
   activate(ctx) {
     // Formatos: el lienzo tiene la proporción real, así la página se renderiza en vertical u horizontal de verdad
@@ -105,8 +105,9 @@ CodHestudio.register({
       '1:1':  { dw: 1000, dh: 1000, name: 'Instagram (cuadrado 1:1)' },
     };
     const TITLE_H = 42;
-    const MIN_W = 200;
-    const MIN_H = 200;
+    // Ancho mínimo: suficiente para que quepan todos los botones de la barra
+    const MIN_W = 480;
+    const MIN_H = 240;
 
     let panel = null;
     let body = null;
@@ -155,7 +156,7 @@ CodHestudio.register({
     // Mayor tamaño posible con la proporción del formato, dentro de un área
     function fit(availW, availH) {
       const r = RATIOS[ratio].dw / RATIOS[ratio].dh;
-      let w = availW;
+      let w = Math.max(availW, MIN_W);
       let h = w / r;
       if (h > availH) { h = availH; w = h * r; }
       return { w: Math.floor(w), h: Math.floor(h) };
@@ -212,7 +213,7 @@ CodHestudio.register({
       const title = document.createElement('div');
       title.style.cssText = [
         'height:' + TITLE_H + 'px', 'flex-shrink:0', 'display:flex', 'align-items:center',
-        'gap:6px', 'padding:0 8px', 'background:#161B26', 'border-bottom:1px solid #333741',
+        'gap:6px', 'padding:0 8px', 'background:#161B26', 'border-bottom:1px solid #333741', 'overflow-x:auto', 'scrollbar-width:none',
         'color:#F5F5F6', 'font:600 13px Inter,system-ui,sans-serif', 'cursor:move',
         'user-select:none', 'touch-action:none', 'min-width:0'
       ].join(';');
