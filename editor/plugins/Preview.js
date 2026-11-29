@@ -95,7 +95,7 @@ CodHestudio.register({
   name: 'Preview',
   icon: 'app-window',
   description: 'Vista previa flotante con formatos 16:9, 9:16 y 1:1. Se mueve, se redimensiona y el contenido se escala para verse completo.',
-  version: '1.4.0',
+  version: '1.4.1',
 
   activate(ctx) {
     // Formatos: el lienzo tiene la proporción real, así la página se renderiza en vertical u horizontal de verdad
@@ -251,6 +251,15 @@ CodHestudio.register({
       frame.setAttribute('title', 'Vista previa');
       // Cada vez que cargue una página, conecta sus enlaces a las páginas del proyecto
       frame.addEventListener('load', attachLinks);
+      window.addEventListener('message', e => {
+        if (!frame || e.source !== frame.contentWindow || !e.data || !e.data.__pvNav) return;
+        const raw = e.data.__pvNav.replace(/^["']|["']$/g, '');
+        if (/^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith('//')) {
+          ctx.actions.setStatus('Los enlaces externos no se abren en la vista previa', true);
+          return;
+        }
+        go(resolveHref(currentPage, raw), true);
+      });
       frame.style.cssText = [
         'position:absolute', 'top:0', 'left:0', 'border:0', 'background:#fff',
         'transform-origin:0 0'
@@ -417,12 +426,23 @@ CodHestudio.register({
       }, true);
     }
 
+    // Los scripts del proyecto a veces navegan con window.location (p. ej. tras iniciar sesión).
+    // En la vista previa esas llamadas se reenvían al plugin para cargar la página del proyecto.
+    function navShim(html) {
+      const shim = '<script>window.__pvGo=function(u){parent.postMessage({__pvNav:String(u)},"*")};</script>';
+      let out = html.replace(/(?:window\.)?location(?:\.href)?\s*=(?!=)\s*([^;\n]+)/g, 'window.__pvGo($1)');
+      out = out.replace(/(?:window\.)?location\.(?:replace|assign)\(([^)]*)\)/g, 'window.__pvGo($1)');
+      return /<head[^>]*>/i.test(out)
+        ? out.replace(/<head[^>]*>/i, m => m + shim)
+        : shim + out;
+    }
+
     async function render(project, pagePath) {
       const handle = await __pvResolveFile(project.handle, pagePath);
       if (!handle) throw new Error(`No se encuentra ${pagePath}`);
       const html = await (await handle.getFile()).text();
       const built = await __pvBuild(project.handle, html, pagePath);
-      frame.srcdoc = built;
+      frame.srcdoc = navShim(built);
       if (titleEl) titleEl.textContent = `Vista previa · ${pagePath}`;
     }
 
