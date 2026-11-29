@@ -1,4 +1,4 @@
-/* Visualizar Proyectos · estilos (mismos colores que el lobby y el editor) */
+/* Visualizar Proyectos · publicaciones 1:1 y barra inferior fija */
 :root {
   --bg: #F7F8FA;
   --surface: #FFFFFF;
@@ -31,11 +31,7 @@ html.dark {
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); }
-body {
-  font-family: var(--font);
-  color: var(--text);
-  -webkit-font-smoothing: antialiased;
-}
+body { font-family: var(--font); color: var(--text); -webkit-font-smoothing: antialiased; }
 .hidden { display: none !important; }
 
 .v-app { height: 100%; display: flex; flex-direction: column; }
@@ -59,7 +55,6 @@ body {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .v-actions { display: flex; align-items: center; gap: 8px; }
-
 .v-icon-btn {
   width: 34px; height: 34px; flex-shrink: 0;
   display: inline-flex; align-items: center; justify-content: center;
@@ -70,56 +65,94 @@ body {
 .v-icon-btn:disabled { opacity: .4; cursor: not-allowed; }
 .v-back svg, .v-icon-btn svg { width: 16px; height: 16px; }
 
-/* ---------- LISTA: tarjetas cuadradas tipo publicación (1:1) ---------- */
-.v-main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-.v-list-view { flex: 1; overflow-y: auto; padding: 20px; max-width: 1200px; width: 100%; margin: 0 auto; }
-.v-list-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
-.v-note { margin: 0; color: var(--text2); font-size: 14px; }
-.v-count { color: var(--muted); font-size: 13px; font-weight: 600; white-space: nowrap; }
+/* Barra inferior fija */
+.v-foot {
+  flex-shrink: 0;
+  display: flex; align-items: center;
+  min-height: 36px;
+  padding: 8px 16px calc(8px + env(safe-area-inset-bottom, 0px));
+  background: var(--surface); border-top: 1px solid var(--border);
+  color: var(--muted); font-size: 12px;
+}
+#footText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.v-grid {
+/* ---------- FEED: publicaciones tipo Instagram ---------- */
+.v-main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.v-list-view { flex: 1; overflow-y: auto; padding: 24px 16px; }
+.v-feed {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 22px;
+  max-width: 1100px;
+  margin: 0 auto;
 }
-.v-tile {
-  position: relative; overflow: hidden;
-  aspect-ratio: 1 / 1;
-  border-radius: 18px;
-  border: 1px solid var(--border);
+.v-post {
   background: var(--surface);
-  cursor: pointer;
-  box-shadow: 0 1px 2px rgba(16, 24, 40, .06);
-  transition: transform .18s ease, box-shadow .18s ease;
-  padding: 0; font: inherit; color: inherit; text-align: left;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .05);
 }
-.v-tile:hover, .v-tile:focus-visible {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 24px rgba(16, 24, 40, .14);
-  outline: none;
+.v-post-head {
+  display: flex; align-items: center; gap: 10px;
+  padding: 12px 14px;
 }
-.v-tile-art {
-  position: absolute; inset: 0;
+.v-avatar {
+  width: 38px; height: 38px; flex-shrink: 0;
+  border-radius: 50%; overflow: hidden;
   display: flex; align-items: center; justify-content: center;
-  background: linear-gradient(135deg, var(--accent), #4B2C9E);
-  color: #fff;
+  background: var(--accent-soft); color: var(--accent);
+  padding: 2px;
+  border: 2px solid var(--accent);
 }
-.v-tile-art svg { width: 44%; height: 44%; opacity: .95; }
-.v-tile img {
-  position: absolute; inset: 0; width: 100%; height: 100%;
-  object-fit: cover;
-}
-.v-tile-caption {
-  position: absolute; left: 0; right: 0; bottom: 0;
-  padding: 36px 14px 12px;
-  background: linear-gradient(to top, rgba(0, 0, 0, .72), rgba(0, 0, 0, 0));
-  color: #fff;
-}
-.v-tile-caption h3 {
-  margin: 0; font-size: 15px; font-weight: 700;
+.v-avatar img { width: 100%; height: 100%; object-fit: contain; border-radius: 50%; background: var(--surface); }
+.v-avatar svg { width: 18px; height: 18px; }
+.v-post-meta { min-width: 0; display: flex; flex-direction: column; }
+.v-post-meta strong {
+  font-size: 14px; font-weight: 700;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.v-tile-caption small { font-size: 12px; opacity: .8; }
+.v-post-meta span { font-size: 12px; color: var(--muted); }
+
+/* Imagen 1:1: el logo completo sobre un fondo difuminado del mismo logo */
+.v-media {
+  position: relative; display: block; width: 100%;
+  aspect-ratio: 1 / 1; overflow: hidden;
+  border: 0; padding: 0; margin: 0; cursor: pointer;
+  background: linear-gradient(135deg, #8B6CE0, #4B2C9E);
+}
+.v-media-bg, .v-media-fg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.v-media-bg {
+  object-fit: cover;
+  filter: blur(22px) saturate(1.2);
+  transform: scale(1.25);
+  opacity: .85;
+}
+.v-media-fg {
+  object-fit: contain;
+  padding: 16%;
+}
+.v-media-art {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  color: #fff;
+}
+.v-media-art svg { width: 38%; height: 38%; }
+.v-media:hover .v-media-fg { transform: scale(1.02); transition: transform .3s ease; }
+
+.v-post-actions {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 14px;
+}
+.v-post-actions .v-file { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v-open {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 34px; padding: 0 14px; border-radius: 999px;
+  border: 0; background: var(--accent); color: #fff;
+  font: 600 13px var(--font); cursor: pointer; flex-shrink: 0;
+}
+.v-open svg { width: 14px; height: 14px; }
+.v-open:hover { filter: brightness(1.08); }
 
 .v-empty { text-align: center; padding: 56px 16px; color: var(--text2); }
 .v-empty svg { width: 40px; height: 40px; color: var(--muted); }
@@ -144,20 +177,9 @@ body {
 }
 .v-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: #fff; }
 
-/* Barra inferior fija del visor */
-.v-foot {
-  flex-shrink: 0;
-  display: flex; align-items: center;
-  min-height: 34px;
-  padding: 6px 14px calc(6px + env(safe-area-inset-bottom, 0px));
-  background: var(--surface); border-top: 1px solid var(--border);
-  color: var(--muted); font-size: 12px;
-}
-#footText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
 /* Avisos */
 .v-toast {
-  position: fixed; left: 50%; bottom: 52px; transform: translateX(-50%);
+  position: fixed; left: 50%; bottom: 60px; transform: translateX(-50%);
   max-width: 90vw; padding: 10px 16px; border-radius: 10px;
   background: var(--text); color: var(--bg);
   font-size: 14px; font-weight: 500; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); z-index: 50;
@@ -167,6 +189,6 @@ body {
 @media (max-width: 640px) {
   .v-back span { display: none; }
   .v-run-name { display: none; }
-  .v-list-view { padding: 14px; }
-  .v-grid { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .v-feed { grid-template-columns: 1fr; gap: 16px; }
+  .v-list-view { padding: 14px 10px; }
 }
