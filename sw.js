@@ -60,6 +60,25 @@ self.addEventListener('fetch', event => {
   event.respondWith(serve(url));
 });
 
+// Caché en memoria de los archivos ya leídos (se valida con la fecha de modificación)
+const fileCache = new Map();          // "id|ruta" -> { lastModified, buf }
+const CACHE_MAX_FILE = 5 * 1024 * 1024;
+const CACHE_MAX_TOTAL = 80 * 1024 * 1024;
+let cacheBytes = 0;
+
+function cachePut(key, lastModified, buf) {
+  if (buf.byteLength > CACHE_MAX_FILE) return;
+  const old = fileCache.get(key);
+  if (old) cacheBytes -= old.buf.byteLength;
+  while (cacheBytes + buf.byteLength > CACHE_MAX_TOTAL && fileCache.size) {
+    const first = fileCache.keys().next().value;
+    cacheBytes -= fileCache.get(first).buf.byteLength;
+    fileCache.delete(first);
+  }
+  fileCache.set(key, { lastModified, buf });
+  cacheBytes += buf.byteLength;
+}
+
 async function serve(url) {
   const rest = url.pathname.slice(VFS.length);
   const slash = rest.indexOf('/');
@@ -72,37 +91,57 @@ async function serve(url) {
   }
   if (!path || path.endsWith('/')) path += 'index.html';
 
-  const reply = await askPage(id, path);
+  const key = id + '|' + path;
+  const cached = fileCache.get(key);
+  const reply = await askPage(id, path, cached ? cached.lastModified : null);
   if (!reply) {
     return new Response('No se pudo leer: ' + path, {
       status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' }
     });
   }
 
+  let buf;
+  if (reply.same && cached) {
+    buf = cached.buf;                       // sin cambios: se usa la copia en memoria
+  } else {
+    const blob = reply.blob;
+    buf = await blob.arrayBuffer();
+    cachePut(key, reply.lastModified, buf);
+  }
+
   const type = mimeOf(path);
-  const headers = { 'Content-Type': type, 'Cache-Control': 'no-store' };
+  const headers = { 'Content-Type': type, 'Cache-Control': 'no-cache' };
   if (type.startsWith('text/html')) {
-    const html = injectShim(await reply.blob.text(), id);
+    const html = injectShim(new TextDecoder('utf-8').decode(buf), id);
     return new Response(html, { headers });
   }
-  return new Response(reply.blob, { headers });
+  return new Response(buf, { headers });
 }
 
-// Pide el archivo a las páginas de Preview abiertas (son las que tienen acceso a la carpeta)
-async function askPage(id, path) {
+// Pregunta a todas las páginas de Preview/editor a la vez; gana la primera que tenga el archivo
+function askOne(client, msg) {
+  return new Promise(resolve => {
+    const channel = new MessageChannel();
+    const timer = setTimeout(() => resolve(null), 8000);
+    channel.port1.onmessage = e => {
+      clearTimeout(timer);
+      resolve(e.data && (e.data.blob || e.data.same) ? e.data : null);
+    };
+    client.postMessage(msg, [channel.port2]);
+  });
+}
+
+async function askPage(id, path, known) {
   const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   const pages = all.filter(c => c.url.startsWith(SCOPE));
-  for (const client of pages) {
-    const reply = await new Promise(resolve => {
-      const channel = new MessageChannel();
-      const timer = setTimeout(() => resolve(null), 10000);
-      channel.port1.onmessage = e => {
-        clearTimeout(timer);
-        resolve(e.data && e.data.blob ? e.data : null);
-      };
-      client.postMessage({ type: 'vfs-read', id, path }, [channel.port2]);
-    });
-    if (reply) return reply;
-  }
-  return null;
+  if (!pages.length) return null;
+  return new Promise(resolve => {
+    let pending = pages.length;
+    for (const client of pages) {
+      askOne(client, { type: 'vfs-read', id, path, known }).then(r => {
+        if (r) resolve(r);
+        else if (--pending === 0) resolve(null);
+      });
+    }
+  });
 }
