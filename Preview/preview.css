@@ -250,16 +250,29 @@ body { font-family: var(--font); color: var(--text); -webkit-font-smoothing: ant
   .brand-text span { display: none; }
 }
 
-/* Ocultar / mostrar solo la lista de proyectos: el encabezado "Proyectos" con el ojito se queda.
-   La lista se desliza hacia la izquierda y vuelve desde la izquierda. */
+/* Ocultar la lista: se desliza hacia la izquierda y el encabezado "PROYECTOS (ojito)"
+   queda flotando arriba a la izquierda, para que el contenido use todo el ancho. */
 .projects-list {
   transition: transform .28s ease, opacity .2s ease;
 }
+.workspace { position: relative; }
 .workspace.sb-hidden .projects-list {
   transform: translateX(-110%);
   opacity: 0;
   pointer-events: none;
 }
+.workspace.sb-hidden .sidebar {
+  position: absolute; top: 0; left: 0; z-index: 4;
+  height: auto;
+  border-right: 0;
+  border-bottom: 1px solid var(--border);
+  border-bottom-right-radius: var(--r-lg);
+  box-shadow: var(--sh-sm);
+  transition: box-shadow .2s ease;
+}
+.workspace.sb-hidden .sidebar-header { border-bottom: 0; }
+.workspace.sb-hidden .tabs-bar { padding-left: var(--sidebar-width); }
+.workspace.sb-hidden .list-view { padding-top: 60px; }
 .sb-toggle {
   width: 26px; height: 26px; flex-shrink: 0;
   display: inline-flex; align-items: center; justify-content: center;
