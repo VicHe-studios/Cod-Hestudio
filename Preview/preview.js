@@ -65,13 +65,8 @@
     toast(err && err.message ? err.message : 'Ocurrió un error', true);
   }
   function setFoot(text) { $('footText').textContent = text; }
-  // Color de la barra del sistema: igual que el fondo superior del tema actual
-  function setThemeColor() {
-    const meta = $('themeColorMeta');
-    if (!meta) return;
-    const dark = document.documentElement.classList.contains('dark');
-    meta.setAttribute('content', dark ? '#161B26' : '#FFFFFF');
-  }
+  // Sin meta theme-color (igual que el editor): la barra del sistema toma el color de la página
+  function setThemeColor() {}
   function showView(name) {
     viewList.classList.toggle('hidden', name !== 'list');
     viewRun.classList.toggle('hidden', name !== 'run');
