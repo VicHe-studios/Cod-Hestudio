@@ -185,7 +185,11 @@
 
     getFileHandle(p.handle, d.path)
       .then(fh => fh.getFile())
-      .then(file => port.postMessage({ blob: file }))
+      .then(file => port.postMessage(
+        file.lastModified === d.known
+          ? { same: true }
+          : { blob: file, lastModified: file.lastModified }
+      ))
       .catch(err => port.postMessage({ error: String(err && err.message || err) }));
   }
 
