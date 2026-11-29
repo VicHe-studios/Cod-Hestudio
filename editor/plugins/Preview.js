@@ -87,7 +87,11 @@ CodHestudio.register({
         const name = parts.pop();
         for (const p of parts) dir = await dir.getDirectoryHandle(p);
         const file = await (await dir.getFileHandle(name)).getFile();
-        port.postMessage({ blob: file });
+        port.postMessage(
+          file.lastModified === d.known
+            ? { same: true }
+            : { blob: file, lastModified: file.lastModified }
+        );
       } catch (err) {
         port.postMessage({ error: String((err && err.message) || err) });
       }
