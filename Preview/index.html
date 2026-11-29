@@ -17,6 +17,7 @@
       try {
         if (localStorage.getItem('cod-hestudio-theme') === 'dark') {
           document.documentElement.classList.add('dark');
+          document.getElementById('themeColorMeta').setAttribute('content', '#161B26');
         }
       } catch (_) {}
     })();
