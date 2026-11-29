@@ -97,7 +97,7 @@
         li.innerHTML = `<i data-lucide="${p.icon || 'folder'}"></i>`;
       }
       const label = document.createElement('span');
-      label.textContent = p.name;
+      label.textContent = (p.name.trim().split(/\s+/)[0] || p.name);
       li.appendChild(label);
       li.addEventListener('click', () => openProject(p).catch(reportError));
       ul.appendChild(li);
@@ -351,6 +351,7 @@
       handle: r.handle, logo: '', entry: null
     }));
     renderList();
+    renderSidebar();
 
     // Logos y página de entrada se completan en segundo plano
     for (const p of projects) {
@@ -363,6 +364,7 @@
         ? 'index.html'
         : (pages.find(x => !x.includes('/')) || pages[0] || 'index.html');
       renderList();
+      renderSidebar();
     }
   }
 
