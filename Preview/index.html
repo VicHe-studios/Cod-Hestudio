@@ -56,41 +56,45 @@
 
   <div class="workspace">
 
-    <!-- SIDEBAR: mismos proyectos que el editor -->
-    <aside class="sidebar">
-      <div class="sidebar-header">
+    <!-- FILA SUPERIOR FIJA: siempre en el mismo sitio y con la misma altura -->
+    <div class="top-row">
+      <div class="sb-head">
         <span class="sidebar-title">Proyectos</span>
         <button id="btnSidebar" class="sb-toggle" type="button" title="Ocultar proyectos"><i data-lucide="eye"></i></button>
       </div>
-      <ul id="projectsList" class="projects-list"></ul>
-    </aside>
-
-    <!-- ÁREA PRINCIPAL -->
-    <main class="content">
-
-      <!-- Vista de publicaciones -->
-      <section id="viewList" class="list-view">
-        <div id="projectFeed" class="feed"></div>
-        <div id="emptyState" class="empty hidden">
-          <i data-lucide="folder-open"></i>
-          <p>Aún no hay proyectos</p>
-          <small>Crea uno en el editor y aparecerá aquí.</small>
-        </div>
-      </section>
-
-      <!-- Proyecto abierto -->
-      <section id="viewRun" class="run-view hidden">
-        <div class="tabs-bar">
+      <div class="content-head">
+        <div id="listHead" class="list-head">Publicaciones</div>
+        <div id="runHead" class="tabs-bar hidden">
           <button id="btnBack" class="tab-btn" type="button" title="Volver a las publicaciones"><i data-lucide="layout-grid"></i></button>
           <span id="runName" class="tab-name"></span>
           <select id="pageSelect" class="page-select" title="Página"></select>
           <button id="btnBackPage" class="tab-btn" type="button" title="Página anterior"><i data-lucide="undo-2"></i></button>
           <button id="btnReload" class="tab-btn" type="button" title="Recargar"><i data-lucide="rotate-cw"></i></button>
         </div>
-        <iframe id="runFrame" class="run-frame" title="Proyecto"></iframe>
-      </section>
+      </div>
+    </div>
 
-    </main>
+    <!-- FILA INFERIOR: lista de proyectos (se oculta hacia la izquierda) + contenido -->
+    <div class="body-row">
+      <aside class="sidebar">
+        <ul id="projectsList" class="projects-list"></ul>
+      </aside>
+
+      <main class="content">
+        <section id="viewList" class="list-view">
+          <div id="projectFeed" class="feed"></div>
+          <div id="emptyState" class="empty hidden">
+            <i data-lucide="folder-open"></i>
+            <p>Aún no hay proyectos</p>
+            <small>Crea uno en el editor y aparecerá aquí.</small>
+          </div>
+        </section>
+
+        <section id="viewRun" class="run-view hidden">
+          <iframe id="runFrame" class="run-frame" title="Proyecto"></iframe>
+        </section>
+      </main>
+    </div>
   </div>
 
   <!-- STATUSBAR: mismo alto y tipografía que el editor -->
