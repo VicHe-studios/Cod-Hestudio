@@ -1,9 +1,9 @@
 /* =========================================================
    Plugin: MD Lover
-   Vista previa de Markdown en una ventana aparte. Se actualiza
+   Vista previa de Markdown en una ventana flotante dentro de la
+   app (sin popups). Se mueve, se redimensiona y se actualiza
    mientras escribes. Usa marked y DOMPurify desde jsDelivr
    (versiones fijas). Las imágenes locales se incrustan.
-   Requiere permitir popups para este sitio.
    ========================================================= */
 
 const __mdLibs = {
@@ -142,30 +142,198 @@ CodHestudio.register({
   id: 'mdlover',
   name: 'MD Lover',
   icon: 'file-text',
-  description: 'Vista previa de Markdown en una ventana aparte, que se actualiza mientras escribes.',
-  version: '1.0.0',
+  description: 'Vista previa de Markdown flotante, redimensionable, que se actualiza mientras escribes.',
+  version: '1.1.0',
 
   activate(ctx) {
-    let win = null;
+    const TITLE_H = 42;
+    const MIN_W = 480;   // ancho mínimo: que quepan los botones de la barra
+    const MIN_H = 240;
+
+    let panel = null;
+    let body = null;
+    let frame = null;
+    let titleEl = null;
     let currentPath = null;
     let timer = null;
+    let fullscreen = false;
+    let pendingScroll = 0;
+    let box = { x: 0, y: 0, w: 0, h: 0 };
 
     function currentMdTab() {
       const tab = ctx.actions.getActiveTab();
       return tab && /\.(md|markdown)$/i.test(tab.path) ? tab : null;
     }
 
+    function button(html, title, onClick) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.title = title;
+      b.innerHTML = html;
+      b.style.cssText = [
+        'min-width:32px', 'height:30px', 'padding:0 9px', 'border-radius:8px', 'flex-shrink:0',
+        'border:1px solid #475467', 'background:#1F242F', 'color:#F5F5F6',
+        'font:600 13px Inter,system-ui,sans-serif', 'cursor:pointer',
+        'display:inline-flex', 'align-items:center', 'justify-content:center'
+      ].join(';');
+      b.addEventListener('click', onClick);
+      return b;
+    }
+
+    function clamp() {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      box.w = Math.max(MIN_W, Math.min(box.w, vw));
+      box.h = Math.max(MIN_H, Math.min(box.h, vh));
+      box.x = Math.max(0, Math.min(box.x, vw - box.w));
+      box.y = Math.max(0, Math.min(box.y, vh - box.h));
+    }
+
+    function layout() {
+      if (!panel || panel.style.display === 'none') return;
+      if (fullscreen) {
+        Object.assign(panel.style, { left: '0px', top: '0px', width: '100%', height: '100%', borderRadius: '0' });
+      } else {
+        clamp();
+        Object.assign(panel.style, {
+          left: box.x + 'px', top: box.y + 'px',
+          width: box.w + 'px', height: box.h + 'px', borderRadius: '12px'
+        });
+      }
+    }
+
+    function ensurePanel() {
+      if (panel) return;
+
+      panel = document.createElement('div');
+      panel.id = 'mdlover-panel';
+      panel.style.cssText = [
+        'position:fixed', 'z-index:2000', 'display:none', 'flex-direction:column',
+        'background:#0C111D', 'border:1px solid #475467', 'overflow:hidden',
+        'box-shadow:0 12px 40px rgba(0,0,0,0.45)', 'box-sizing:border-box'
+      ].join(';');
+
+      const title = document.createElement('div');
+      title.style.cssText = [
+        'height:' + TITLE_H + 'px', 'flex-shrink:0', 'display:flex', 'align-items:center',
+        'gap:6px', 'padding:0 8px', 'background:#161B26', 'border-bottom:1px solid #333741',
+        'color:#F5F5F6', 'font:600 13px Inter,system-ui,sans-serif', 'cursor:move',
+        'user-select:none', 'touch-action:none', 'min-width:0', 'overflow-x:auto', 'scrollbar-width:none'
+      ].join(';');
+
+      titleEl = document.createElement('span');
+      titleEl.style.cssText = 'flex:1;min-width:60px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-left:4px';
+      titleEl.textContent = 'Vista previa';
+
+      const zoomOut = button('−', 'Ventana más pequeña', () => resizeBy(0.85));
+      const zoomIn = button('+', 'Ventana más grande', () => resizeBy(1.15));
+      const full = button('⛶', 'Pantalla completa', () => { fullscreen = !fullscreen; layout(); });
+      const close = button('Cerrar', 'Cerrar vista previa', hide);
+
+      title.append(titleEl, zoomOut, zoomIn, full, close);
+      drag(title);
+
+      body = document.createElement('div');
+      body.style.cssText = 'flex:1;position:relative;overflow:hidden;background:#FFFFFF;min-height:0';
+
+      frame = document.createElement('iframe');
+      frame.setAttribute('title', 'Vista previa Markdown');
+      frame.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff';
+      // Al refrescar mientras escribes, vuelve a la posición en la que estabas
+      frame.addEventListener('load', () => {
+        if (pendingScroll && frame.contentWindow) frame.contentWindow.scrollTo(0, pendingScroll);
+      });
+
+      const grip = document.createElement('div');
+      grip.style.cssText = [
+        'position:absolute', 'right:0', 'bottom:0', 'width:22px', 'height:22px',
+        'cursor:nwse-resize', 'touch-action:none', 'z-index:3',
+        'background:linear-gradient(135deg, transparent 50%, #7F56D9 50%)'
+      ].join(';');
+      resizeFrom(grip);
+
+      body.append(frame, grip);
+      panel.append(title, body);
+      document.body.appendChild(panel);
+
+      if (window.ResizeObserver) new ResizeObserver(layout).observe(panel);
+      window.addEventListener('resize', layout);
+    }
+
+    function drag(handle) {
+      let sx, sy, ox, oy, active = false;
+      handle.addEventListener('pointerdown', e => {
+        if (e.target.tagName === 'BUTTON' || fullscreen) return;
+        active = true; sx = e.clientX; sy = e.clientY; ox = box.x; oy = box.y;
+        handle.setPointerCapture(e.pointerId);
+      });
+      handle.addEventListener('pointermove', e => {
+        if (!active) return;
+        box.x = ox + (e.clientX - sx);
+        box.y = oy + (e.clientY - sy);
+        layout();
+      });
+      const end = () => { active = false; };
+      handle.addEventListener('pointerup', end);
+      handle.addEventListener('pointercancel', end);
+    }
+
+    function resizeFrom(grip) {
+      let sx, sy, ow, oh, active = false;
+      grip.addEventListener('pointerdown', e => {
+        if (fullscreen) return;
+        active = true; sx = e.clientX; sy = e.clientY;
+        ow = panel.offsetWidth; oh = panel.offsetHeight;
+        grip.setPointerCapture(e.pointerId);
+        e.stopPropagation();
+      });
+      grip.addEventListener('pointermove', e => {
+        if (!active) return;
+        box.w = ow + (e.clientX - sx);
+        box.h = oh + (e.clientY - sy);
+        layout();
+      });
+      const end = () => { active = false; };
+      grip.addEventListener('pointerup', end);
+      grip.addEventListener('pointercancel', end);
+    }
+
+    function resizeBy(factor) {
+      fullscreen = false;
+      box.w = Math.round(box.w * factor);
+      box.h = Math.round(box.h * factor);
+      layout();
+    }
+
+    function defaultBox() {
+      const w = Math.round(Math.min(760, window.innerWidth * 0.5));
+      const h = Math.round(window.innerHeight * 0.8);
+      box = {
+        w, h,
+        x: Math.round((window.innerWidth - w) / 2),
+        y: Math.round((window.innerHeight - h) / 2),
+      };
+    }
+
+    function show() {
+      ensurePanel();
+      if (!box.w) defaultBox();
+      panel.style.display = 'flex';
+      requestAnimationFrame(layout);
+    }
+
+    function hide() {
+      if (panel) panel.style.display = 'none';
+    }
+
     async function paint(text, path) {
       const project = ctx.actions.getActiveProject();
-      if (!win || win.closed || !project) return;
+      if (!panel || panel.style.display === 'none' || !project) return;
       try {
+        pendingScroll = frame.contentWindow ? frame.contentWindow.scrollY || 0 : 0;
         const body = await __mdRender(project.handle, path, text);
-        const y = win.scrollY || 0;
-        win.document.open();
-        win.document.write(__mdDocument(path, body));
-        win.document.close();
-        win.document.title = `Vista previa · ${path}`;
-        win.scrollTo(0, y);
+        frame.srcdoc = __mdDocument(path, body);
+        if (titleEl) titleEl.textContent = `Vista previa · ${path}`;
       } catch (err) {
         console.error(err);
         ctx.actions.setStatus(`Error en la vista previa: ${err.message}`, true);
@@ -184,15 +352,9 @@ CodHestudio.register({
         return;
       }
 
-      if (!win || win.closed) {
-        win = window.open('', 'cod-mdlover', 'width=900,height=760');
-        if (!win) {
-          ctx.actions.setStatus('El navegador bloqueó la ventana. Permite popups para este sitio', true);
-          return;
-        }
-      }
-
+      show();
       currentPath = tab.path;
+      pendingScroll = 0;
       await paint(tab.model.getValue(), tab.path);
       ctx.actions.setStatus(`Vista previa Markdown: ${tab.path}`);
     }
@@ -206,15 +368,17 @@ CodHestudio.register({
 
     // Actualiza mientras escribes (con pausa de 400 ms)
     ctx.on('model:change', (tab) => {
-      if (!win || win.closed || !currentPath || tab.path !== currentPath) return;
+      if (!panel || panel.style.display === 'none' || !currentPath || tab.path !== currentPath) return;
       clearTimeout(timer);
       timer = setTimeout(() => paint(tab.model.getValue(), tab.path), 400);
     });
 
     ctx.cleanup(() => {
       clearTimeout(timer);
-      if (win && !win.closed) win.close();
-      win = null;
+      if (panel) panel.remove();
+      panel = null;
+      body = null;
+      frame = null;
     });
   },
 });
