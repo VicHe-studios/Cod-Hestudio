@@ -1,111 +1,30 @@
 /* =========================================================
-   Plugin: Preview
-   Muestra la página HTML del proyecto en una capa dentro de
-   la misma app (sin popups, funciona en la APK y en el navegador).
-   CSS, JS e imágenes locales se incrustan para que se vea
-   completa. Se actualiza sola cada vez que guardas.
+   Plugin: Preview (v2.0.0)
+   Vista previa flotante dentro del editor. Usa sw.js (raíz del sitio):
+   el proyecto se sirve desde /vfs/<id>/..., así los iframes, fetch y
+   rutas relativas funcionan como en un servidor real.
+   Formatos: 16:9 (YouTube), 9:16 (TikTok/Reels), 1:1 (Instagram).
    ========================================================= */
-
-const __pvTagRe = /<script\b[^>]*\ssrc=["'][^"']+["'][^>]*>\s*<\/script>|<link\b[^>]*>|<img\b[^>]*>/gi;
-
-function __pvIsLocal(url) {
-  return !/^(https?:|data:|blob:|\/\/|#|mailto:|javascript:)/i.test(url);
-}
-
-function __pvJoin(baseDir, rel) {
-  const parts = [...(baseDir ? baseDir.split('/') : []), ...rel.split('/')];
-  const out = [];
-  for (const p of parts) {
-    if (!p || p === '.') continue;
-    if (p === '..') out.pop();
-    else out.push(p);
-  }
-  return out.join('/');
-}
-
-function __pvDir(path) {
-  return path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
-}
-
-async function __pvResolveFile(root, path) {
-  const parts = path.split('/').filter(Boolean);
-  if (parts.length === 0) return null;
-  let dir = root;
-  for (let i = 0; i < parts.length - 1; i++) {
-    try { dir = await dir.getDirectoryHandle(parts[i]); }
-    catch { return null; }
-  }
-  try { return await dir.getFileHandle(parts[parts.length - 1]); }
-  catch { return null; }
-}
-
-function __pvReadDataURL(file) {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(r.result);
-    r.onerror = () => reject(r.error);
-    r.readAsDataURL(file);
-  });
-}
-
-async function __pvBuild(root, html, pagePath) {
-  const baseDir = __pvDir(pagePath);
-  let out = '';
-  let last = 0;
-
-  for (const m of html.matchAll(__pvTagRe)) {
-    const full = m[0];
-    out += html.slice(last, m.index);
-    last = m.index + full.length;
-
-    const attr = full.match(/\s(href|src)=["']([^"']+)["']/i);
-    const rawUrl = attr ? attr[2] : '';
-    const cleanUrl = rawUrl.split(/[?#]/)[0];
-
-    if (!cleanUrl || !__pvIsLocal(cleanUrl)) { out += full; continue; }
-
-    const isRoot = cleanUrl.startsWith('/');
-    const path = __pvJoin(isRoot ? '' : baseDir, cleanUrl.replace(/^\/+/, ''));
-    const handle = await __pvResolveFile(root, path);
-    if (!handle) { out += full; continue; }
-
-    const file = await handle.getFile();
-
-    if (full.startsWith('<script')) {
-      const type = full.match(/\stype=["']([^"']+)["']/i);
-      out += `<script${type ? ` type="${type[1]}"` : ''}>\n${await file.text()}\n</script>`;
-    } else if (full.startsWith('<link')) {
-      if (/rel=["']?stylesheet/i.test(full)) {
-        out += `<style>\n${await file.text()}\n</style>`;
-      } else {
-        out += full;
-      }
-    } else {
-      const dataUrl = await __pvReadDataURL(file);
-      out += full.replace(rawUrl, dataUrl);
-    }
-  }
-
-  out += html.slice(last);
-  return out;
-}
 
 CodHestudio.register({
   id: 'preview',
   name: 'Preview',
   icon: 'app-window',
-  description: 'Vista previa flotante con formatos 16:9, 9:16 y 1:1. Se mueve, se redimensiona y el contenido se escala para verse completo.',
-  version: '1.4.1',
+  description: 'Vista previa flotante con formatos 16:9, 9:16 y 1:1. Compatible con programas que usan iframes.',
+  version: '2.0.0',
 
   activate(ctx) {
-    // Formatos: el lienzo tiene la proporción real, así la página se renderiza en vertical u horizontal de verdad
+    const EDITOR_DB = 'cod-hestudio';
+    const EDITOR_DB_VERSION = 1;
+    const EDITOR_STORE = 'projects';
+
+    // Lienzo de diseño de cada formato: la página se renderiza a este tamaño y se escala
     const RATIOS = {
       '16:9': { dw: 1280, dh: 720,  name: 'YouTube (horizontal 16:9)' },
       '9:16': { dw: 720,  dh: 1280, name: 'TikTok / Reels (vertical 9:16)' },
       '1:1':  { dw: 1000, dh: 1000, name: 'Instagram (cuadrado 1:1)' },
     };
     const TITLE_H = 42;
-    // Ancho mínimo: suficiente para que quepan todos los botones de la barra
     const MIN_W = 480;
     const MIN_H = 240;
 
@@ -113,21 +32,101 @@ CodHestudio.register({
     let body = null;
     let frame = null;
     let titleEl = null;
-    let ratioBtns = {};
-    let currentPage = null;
-    let fullscreen = false;
-    let ratio = '16:9';
-    let navStack = [];
     let backBtn = null;
+    const ratioBtns = {};
+    let ratio = '16:9';
     let box = { x: 0, y: 0, w: 0, h: 0 };
+    let currentProjectId = null;
+    let currentPage = null;
+    let navStack = [];
+    let vfsUrl = null;       // base de los archivos virtuales (lo fija el Service Worker)
+    let swReady = null;
+    let handles = new Map(); // id -> directorio, leído de la base del editor
 
+    // ---------------- Base de datos del editor (solo lectura) ----------------
+    function openEditorDB() {
+      return new Promise((res, rej) => {
+        const r = indexedDB.open(EDITOR_DB, EDITOR_DB_VERSION);
+        r.onupgradeneeded = e => {
+          const d = e.target.result;
+          if (!d.objectStoreNames.contains(EDITOR_STORE)) d.createObjectStore(EDITOR_STORE, { keyPath: 'id' });
+        };
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => rej(r.error);
+      });
+    }
+    async function readRecords() {
+      const db = await openEditorDB();
+      try {
+        if (!db.objectStoreNames.contains(EDITOR_STORE)) return [];
+        return await new Promise((res, rej) => {
+          const req = db.transaction(EDITOR_STORE, 'readonly').objectStore(EDITOR_STORE).getAll();
+          req.onsuccess = () => res(req.result || []);
+          req.onerror = () => rej(req.error);
+        });
+      } finally { db.close(); }
+    }
+    async function handleFor(id) {
+      if (!handles.has(id)) {
+        for (const r of await readRecords()) handles.set(r.id, r.handle);
+      }
+      return handles.get(id) || null;
+    }
+
+    // ---------------- Service Worker: entrega archivos del proyecto ----------------
+    async function onSwMessage(e) {
+      const d = e.data;
+      if (!d || d.type !== 'vfs-read') return;
+      const port = e.ports && e.ports[0];
+      if (!port) return;
+      try {
+        const root = await handleFor(d.id);
+        if (!root) { port.postMessage({ error: 'proyecto no encontrado' }); return; }
+        let dir = root;
+        const parts = d.path.split('/').filter(Boolean);
+        const name = parts.pop();
+        for (const p of parts) dir = await dir.getDirectoryHandle(p);
+        const file = await (await dir.getFileHandle(name)).getFile();
+        port.postMessage({ blob: file });
+      } catch (err) {
+        port.postMessage({ error: String((err && err.message) || err) });
+      }
+    }
+
+    async function ensureServiceWorker() {
+      if (!('serviceWorker' in navigator)) throw new Error('Este navegador no permite Service Worker');
+      if (!swReady) {
+        swReady = (async () => {
+          navigator.serviceWorker.addEventListener('message', onSwMessage);
+          const reg = await navigator.serviceWorker.register(new URL('../sw.js', location.href).href, {
+            scope: new URL('../', location.href).pathname
+          });
+          await navigator.serviceWorker.ready;
+          vfsUrl = new URL('vfs/', reg.scope).href;
+        })();
+      }
+      return swReady;
+    }
+
+    function fileUrl(id, path) {
+      const segs = path.split('/').map(encodeURIComponent).join('/');
+      return new URL(encodeURIComponent(id) + '/' + segs, vfsUrl).href;
+    }
+
+    // Ruta actual dentro del proyecto (el iframe es del mismo origen)
+    function currentPath() {
+      const prefix = new URL(encodeURIComponent(currentProjectId) + '/', vfsUrl).pathname;
+      const pathname = frame.contentWindow.location.pathname;
+      if (!pathname.startsWith(prefix)) return null;
+      return decodeURIComponent(pathname.slice(prefix.length));
+    }
+
+    // ---------------- Utilidades ----------------
     function pickPage(project) {
       const tab = ctx.actions.getActiveTab();
       if (tab && /\.html?$/i.test(tab.path)) return tab.path;
-
       const index = project.tree.find(n => n.kind === 'file' && n.name.toLowerCase() === 'index.html');
       if (index) return index.path;
-
       const firstHtml = project.tree.find(n => n.kind === 'file' && /\.html?$/i.test(n.name));
       return firstHtml ? firstHtml.path : null;
     }
@@ -151,11 +150,11 @@ CodHestudio.register({
       for (const [key, b] of Object.entries(ratioBtns)) {
         const on = key === ratio;
         b.style.background = on ? '#7F56D9' : '#1F242F';
-        b.style.borderColor = on ? '#9B8AFB' : '#475467';
+        b.style.borderColor = on ? '#9B7BEA' : '#475467';
       }
     }
 
-    // Mayor tamaño posible con la proporción del formato, dentro de un área
+    // Mayor tamaño con la proporción del formato, dentro de un área
     function fit(availW, availH) {
       const r = RATIOS[ratio].dw / RATIOS[ratio].dh;
       let w = Math.max(availW, MIN_W);
@@ -175,21 +174,15 @@ CodHestudio.register({
 
     function layout() {
       if (!panel || panel.style.display === 'none') return;
+      clamp();
+      const f = fit(box.w, box.h - TITLE_H);
+      Object.assign(panel.style, {
+        left: box.x + 'px', top: box.y + 'px',
+        width: f.w + 'px', height: (f.h + TITLE_H) + 'px', borderRadius: '12px'
+      });
 
+      // El iframe tiene el tamaño del lienzo del formato y se escala para caber
       const { dw, dh } = RATIOS[ratio];
-
-      if (fullscreen) {
-        Object.assign(panel.style, { left: '0px', top: '0px', width: '100%', height: '100%', borderRadius: '0' });
-      } else {
-        clamp();
-        const f = fit(box.w, box.h - TITLE_H);
-        Object.assign(panel.style, {
-          left: box.x + 'px', top: box.y + 'px',
-          width: f.w + 'px', height: (f.h + TITLE_H) + 'px', borderRadius: '12px'
-        });
-      }
-
-      // Escala el lienzo para que quepa completo en el cuerpo de la ventana
       const bw = body.clientWidth;
       const bh = body.clientHeight;
       const s = Math.min(bw / dw, bh / dh);
@@ -215,16 +208,19 @@ CodHestudio.register({
       const title = document.createElement('div');
       title.style.cssText = [
         'height:' + TITLE_H + 'px', 'flex-shrink:0', 'display:flex', 'align-items:center',
-        'gap:6px', 'padding:0 8px', 'background:#161B26', 'border-bottom:1px solid #333741', 'overflow-x:auto', 'scrollbar-width:none',
+        'gap:6px', 'padding:0 8px', 'background:#161B26', 'border-bottom:1px solid #333741',
         'color:#F5F5F6', 'font:600 13px Inter,system-ui,sans-serif', 'cursor:move',
-        'user-select:none', 'touch-action:none', 'min-width:0'
+        'user-select:none', 'touch-action:none', 'min-width:0', 'overflow-x:auto', 'scrollbar-width:none'
       ].join(';');
 
       titleEl = document.createElement('span');
-      titleEl.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-left:4px';
+      titleEl.style.cssText = 'flex:1;min-width:60px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-left:4px';
       titleEl.textContent = 'Vista previa';
 
-      // Formatos: YouTube, TikTok/Reels, Instagram
+      backBtn = button('←', 'Página anterior', () => {
+        try { frame.contentWindow.history.back(); } catch (_) {}
+      });
+
       const ratioGroup = document.createElement('div');
       ratioGroup.style.cssText = 'display:flex;gap:4px;flex-shrink:0';
       for (const key of Object.keys(RATIOS)) {
@@ -233,15 +229,14 @@ CodHestudio.register({
         ratioGroup.appendChild(b);
       }
 
-      backBtn = button('←', 'Página anterior', goBack);
-      backBtn.style.display = 'none';
-
       const zoomOut = button('−', 'Ventana más pequeña', () => resizeBy(0.85));
       const zoomIn = button('+', 'Ventana más grande', () => resizeBy(1.15));
-      const full = button('⛶', 'Pantalla completa', () => { fullscreen = !fullscreen; layout(); });
+      const reload = button('⟳', 'Recargar', () => {
+        try { frame.contentWindow.location.reload(); } catch (_) {}
+      });
       const close = button('Cerrar', 'Cerrar vista previa', hide);
 
-      title.append(backBtn, titleEl, ratioGroup, zoomOut, zoomIn, full, close);
+      title.append(backBtn, titleEl, ratioGroup, zoomOut, zoomIn, reload, close);
       drag(title);
 
       body = document.createElement('div');
@@ -249,23 +244,14 @@ CodHestudio.register({
 
       frame = document.createElement('iframe');
       frame.setAttribute('title', 'Vista previa');
-      // Cada vez que cargue una página, conecta sus enlaces a las páginas del proyecto
-      frame.addEventListener('load', attachLinks);
-      window.addEventListener('message', e => {
-        if (!frame || e.source !== frame.contentWindow || !e.data || !e.data.__pvNav) return;
-        const raw = e.data.__pvNav.replace(/^["']|["']$/g, '');
-        if (/^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith('//')) {
-          ctx.actions.setStatus('Los enlaces externos no se abren en la vista previa', true);
-          return;
-        }
-        go(resolveHref(currentPage, raw), true);
+      frame.style.cssText = 'position:absolute;top:0;left:0;border:0;background:#fff;transform-origin:0 0';
+      frame.addEventListener('load', () => {
+        try {
+          const p = currentPath();
+          if (p) { currentPage = p; if (titleEl) titleEl.textContent = 'Vista previa · ' + p; }
+        } catch (_) {}
       });
-      frame.style.cssText = [
-        'position:absolute', 'top:0', 'left:0', 'border:0', 'background:#fff',
-        'transform-origin:0 0'
-      ].join(';');
 
-      // Esquina inferior derecha: redimensionar
       const grip = document.createElement('div');
       grip.style.cssText = [
         'position:absolute', 'right:0', 'bottom:0', 'width:22px', 'height:22px',
@@ -285,7 +271,7 @@ CodHestudio.register({
     function drag(handle) {
       let sx, sy, ox, oy, active = false;
       handle.addEventListener('pointerdown', e => {
-        if (e.target.tagName === 'BUTTON' || fullscreen) return;
+        if (e.target.tagName === 'BUTTON') return;
         active = true; sx = e.clientX; sy = e.clientY; ox = box.x; oy = box.y;
         handle.setPointerCapture(e.pointerId);
       });
@@ -303,7 +289,6 @@ CodHestudio.register({
     function resizeFrom(grip) {
       let sx, sy, ow, oh, active = false;
       grip.addEventListener('pointerdown', e => {
-        if (fullscreen) return;
         active = true; sx = e.clientX; sy = e.clientY;
         ow = panel.offsetWidth; oh = panel.offsetHeight;
         grip.setPointerCapture(e.pointerId);
@@ -321,20 +306,18 @@ CodHestudio.register({
     }
 
     function resizeBy(factor) {
-      fullscreen = false;
       box.w = Math.round(box.w * factor);
       box.h = Math.round(box.h * factor);
       layout();
     }
 
-    // Cambia el formato conservando el área actual, para que no pegue un salto de tamaño
+    // Cambia el formato conservando el área actual
     function setRatio(key) {
       if (key === ratio) return;
       const r = RATIOS[key].dw / RATIOS[key].dh;
       const area = panel.offsetWidth * (panel.offsetHeight - TITLE_H);
       const h = Math.sqrt(area / r);
       ratio = key;
-      fullscreen = false;
       box.w = Math.round(h * r);
       box.h = Math.round(h) + TITLE_H;
       layout();
@@ -361,89 +344,14 @@ CodHestudio.register({
       if (panel) panel.style.display = 'none';
     }
 
-    // Convierte un enlace relativo en una ruta dentro del proyecto
-    function resolveHref(from, href) {
-      const clean = href.split('#')[0].split('?')[0];
-      const parts = clean.startsWith('/') ? [] : from.split('/').slice(0, -1);
-      for (const seg of clean.replace(/^\/+/, '').split('/')) {
-        if (!seg || seg === '.') continue;
-        if (seg === '..') parts.pop();
-        else parts.push(seg);
-      }
-      return decodeURIComponent(parts.join('/'));
-    }
-
-    function updateBack() {
-      if (backBtn) backBtn.style.display = navStack.length ? 'inline-flex' : 'none';
-    }
-
-    async function go(path, remember) {
-      const project = ctx.actions.getActiveProject();
-      if (!project) return;
-      try {
-        await render(project, path);
-        if (remember && currentPage) navStack.push(currentPage);
-        currentPage = path;
-        updateBack();
-        ctx.actions.setStatus(`Vista previa: ${path}`);
-      } catch (err) {
-        console.error(err);
-        ctx.actions.setStatus(`No se pudo abrir ${path}: ${err.message}`, true);
-      }
-    }
-
-    function goBack() {
-      const prev = navStack.pop();
-      if (prev) go(prev, false);
-      updateBack();
-    }
-
-    // Intercepta los clics en enlaces del HTML para navegar entre páginas del proyecto
-    function attachLinks() {
-      const doc = frame && frame.contentDocument;
-      if (!doc || doc.__pvLinks) return;
-      doc.__pvLinks = true;
-
-      doc.addEventListener('click', e => {
-        const a = e.target.closest && e.target.closest('a[href]');
-        if (!a) return;
-        const href = a.getAttribute('href');
-        if (!href || href.startsWith('#')) return;
-
-        e.preventDefault();
-
-        if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('//')) {
-          ctx.actions.setStatus('Los enlaces externos no se abren en la vista previa', true);
-          return;
-        }
-
-        const target = resolveHref(currentPage, href);
-        if (!/\.html?$/i.test(target)) {
-          ctx.actions.setStatus('Solo se navega entre páginas HTML del proyecto', true);
-          return;
-        }
-        go(target, true);
-      }, true);
-    }
-
-    // Los scripts del proyecto a veces navegan con window.location (p. ej. tras iniciar sesión).
-    // En la vista previa esas llamadas se reenvían al plugin para cargar la página del proyecto.
-    function navShim(html) {
-      const shim = '<script>window.__pvGo=function(u){parent.postMessage({__pvNav:String(u)},"*")};</script>';
-      let out = html.replace(/(?:window\.)?location(?:\.href)?\s*=(?!=)\s*([^;\n]+)/g, 'window.__pvGo($1)');
-      out = out.replace(/(?:window\.)?location\.(?:replace|assign)\(([^)]*)\)/g, 'window.__pvGo($1)');
-      return /<head[^>]*>/i.test(out)
-        ? out.replace(/<head[^>]*>/i, m => m + shim)
-        : shim + out;
-    }
-
-    async function render(project, pagePath) {
-      const handle = await __pvResolveFile(project.handle, pagePath);
-      if (!handle) throw new Error(`No se encuentra ${pagePath}`);
-      const html = await (await handle.getFile()).text();
-      const built = await __pvBuild(project.handle, html, pagePath);
-      frame.srcdoc = navShim(built);
-      if (titleEl) titleEl.textContent = `Vista previa · ${pagePath}`;
+    async function open(project, pagePath, remember) {
+      await ensureServiceWorker();
+      if (remember && currentPage) navStack.push(currentPage);
+      currentProjectId = project.id;
+      currentPage = pagePath;
+      frame.src = fileUrl(project.id, pagePath);
+      if (titleEl) titleEl.textContent = 'Vista previa · ' + pagePath;
+      backBtn.style.display = navStack.length ? 'inline-flex' : 'none';
     }
 
     async function openPreview() {
@@ -452,19 +360,17 @@ CodHestudio.register({
         ctx.actions.setStatus('Abrí un proyecto primero', true);
         return;
       }
-
       const pagePath = pickPage(project);
       if (!pagePath) {
         ctx.actions.setStatus('No hay ninguna página HTML en el proyecto', true);
         return;
       }
 
-      currentPage = pagePath;
-      navStack = [];
-      updateBack();
+      if (currentProjectId !== project.id) navStack = [];
+      handles.set(project.id, project.handle);
       show();
       try {
-        await render(project, pagePath);
+        await open(project, pagePath, false);
         ctx.actions.setStatus(`Vista previa: ${pagePath}`);
       } catch (err) {
         console.error(err);
@@ -472,6 +378,7 @@ CodHestudio.register({
       }
     }
 
+    // ---------------- Botón en la barra inferior ----------------
     const actionsBox = document.querySelector('.statusbar-actions');
     const previewBtn = document.createElement('button');
     previewBtn.type = 'button';
@@ -483,21 +390,19 @@ CodHestudio.register({
     if (actionsBox) actionsBox.insertBefore(previewBtn, actionsBox.firstChild);
     if (window.lucide) lucide.createIcons();
 
-    ctx.on('file:save', async () => {
-      if (!panel || panel.style.display === 'none' || !currentPage) return;
-      const project = ctx.actions.getActiveProject();
-      if (!project) return;
-      try { await render(project, currentPage); }
-      catch (err) { console.error(err); }
+    // Al guardar, la vista previa se recarga si está abierta
+    ctx.on('file:save', () => {
+      if (!panel || panel.style.display === 'none' || !frame) return;
+      try { frame.contentWindow.location.reload(); } catch (_) {}
     });
 
     ctx.cleanup(() => {
       previewBtn.remove();
       if (panel) panel.remove();
+      navigator.serviceWorker && navigator.serviceWorker.removeEventListener('message', onSwMessage);
       panel = null;
       body = null;
       frame = null;
-      ratioBtns = {};
     });
   },
 });
