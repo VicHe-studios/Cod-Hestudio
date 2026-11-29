@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Visualizar Proyectos · Cod-Hestudio</title>
+  <link rel="icon" type="image/svg+xml" href="../editor/favicon.svg">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <script>
+    // Mismo modo claro/oscuro que el lobby y el editor
+    (function () {
+      try {
+        if (localStorage.getItem('cod-hestudio-theme') === 'dark') {
+          document.documentElement.classList.add('dark');
+        }
+      } catch (_) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="preview.css">
+  <script src="https://unpkg.com/lucide@0.451.0/dist/umd/lucide.min.js"></script>
+</head>
+<body>
+
+<div class="v-app">
+
+  <header class="v-top">
+    <a class="v-back" href="../index.html" title="Volver al lobby">
+      <i data-lucide="arrow-left"></i><span>Lobby</span>
+    </a>
+    <div class="v-title" id="vTitle">Visualizar Proyectos</div>
+    <div class="v-actions">
+      <button id="btnAdd" class="v-btn v-btn--primary" type="button" title="Elegir la carpeta de un proyecto">
+        <i data-lucide="plus"></i><span>Añadir proyecto</span>
+      </button>
+      <button id="btnTheme" class="v-icon-btn" type="button" title="Modo oscuro / claro">
+        <i data-lucide="moon"></i>
+      </button>
+    </div>
+  </header>
+
+  <main class="v-main">
+
+    <!-- LISTA DE PROYECTOS -->
+    <section id="viewList" class="v-list-view">
+      <p class="v-note">
+        Aquí se abren tus proyectos como una web real. Lo que guarden (localStorage, sesión) se conserva
+        entre visitas y queda separado por proyecto. Para pruebas rápidas usa el plugin Preview del editor.
+      </p>
+      <div id="projectGrid" class="v-grid"></div>
+      <div id="emptyState" class="v-empty">
+        <i data-lucide="folder-open"></i>
+        <p>Aún no hay proyectos</p>
+        <small>Pulsa <strong>Añadir proyecto</strong> y elige la carpeta de tu web.</small>
+      </div>
+    </section>
+
+    <!-- PROYECTO ABIERTO -->
+    <section id="viewRun" class="v-run-view hidden">
+      <div class="v-runbar">
+        <button id="btnBack" class="v-icon-btn" type="button" title="Volver a la lista"><i data-lucide="chevron-left"></i></button>
+        <span id="runName" class="v-run-name"></span>
+        <select id="pageSelect" class="v-select" title="Página"></select>
+        <button id="btnBackPage" class="v-icon-btn" type="button" title="Página anterior" disabled><i data-lucide="undo-2"></i></button>
+        <button id="btnReload" class="v-icon-btn" type="button" title="Recargar"><i data-lucide="rotate-cw"></i></button>
+        <button id="btnClear" class="v-icon-btn" type="button" title="Borrar los datos guardados de este proyecto"><i data-lucide="eraser"></i></button>
+        <button id="btnFull" class="v-icon-btn" type="button" title="Pantalla completa"><i data-lucide="maximize"></i></button>
+      </div>
+      <iframe id="runFrame" class="v-frame" title="Proyecto"></iframe>
+    </section>
+
+  </main>
+
+  <div id="toast" class="v-toast hidden"></div>
+</div>
+
+<script src="preview.js"></script>
+</body>
+</html>
