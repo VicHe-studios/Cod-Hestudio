@@ -86,6 +86,8 @@ body { font-family: var(--font); color: var(--text); -webkit-font-smoothing: ant
 
 .sidebar {
   width: var(--sidebar-width); flex-shrink: 0;
+  margin-left: 0;
+  transition: margin-left .28s ease, opacity .2s ease;
   background: var(--bg-surface); border-right: 1px solid var(--border);
   display: flex; flex-direction: column; overflow: hidden;
 }
@@ -248,3 +250,18 @@ body { font-family: var(--font); color: var(--text); -webkit-font-smoothing: ant
   .feed { grid-template-columns: 1fr; gap: 16px; }
   .brand-text span { display: none; }
 }
+
+/* Ocultar / mostrar la lista de proyectos: se desliza hacia la izquierda y vuelve desde la izquierda */
+.workspace.sb-hidden .sidebar {
+  margin-left: calc(-1 * var(--sidebar-width));
+  opacity: 0;
+  border-right-color: transparent;
+}
+.sb-toggle {
+  width: 26px; height: 26px; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid transparent; border-radius: var(--r-sm);
+  background: transparent; color: var(--text-tertiary); cursor: pointer;
+}
+.sb-toggle:hover { background: var(--bg-page); border-color: var(--border); color: var(--text); }
+.sb-toggle svg { width: 15px; height: 15px; }
