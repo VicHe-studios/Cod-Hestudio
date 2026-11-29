@@ -250,8 +250,8 @@ body { font-family: var(--font); color: var(--text); -webkit-font-smoothing: ant
   .brand-text span { display: none; }
 }
 
-/* Ocultar la lista: se desliza hacia la izquierda y el encabezado "PROYECTOS (ojito)"
-   queda flotando arriba a la izquierda, para que el contenido use todo el ancho. */
+/* Ocultar la lista: la lista se desliza a la izquierda y el encabezado "PROYECTOS (ojito)"
+   queda como una franja de 40 px alineada con la barra de pestañas. */
 .projects-list {
   transition: transform .28s ease, opacity .2s ease;
 }
@@ -263,14 +263,14 @@ body { font-family: var(--font); color: var(--text); -webkit-font-smoothing: ant
 }
 .workspace.sb-hidden .sidebar {
   position: absolute; top: 0; left: 0; z-index: 4;
-  height: auto;
+  width: var(--sidebar-width);
+  height: 40px;
+  overflow: hidden;
   border-right: 0;
   border-bottom: 1px solid var(--border);
-  border-bottom-right-radius: var(--r-lg);
-  box-shadow: var(--sh-sm);
-  transition: box-shadow .2s ease;
+  background: var(--bg-surface);
 }
-.workspace.sb-hidden .sidebar-header { border-bottom: 0; }
+.workspace.sb-hidden .sidebar-header { height: 40px; border-bottom: 0; }
 .workspace.sb-hidden .tabs-bar { padding-left: var(--sidebar-width); }
 .workspace.sb-hidden .list-view { padding-top: 60px; }
 .sb-toggle {
