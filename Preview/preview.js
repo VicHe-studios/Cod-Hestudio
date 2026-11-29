@@ -65,10 +65,12 @@
     toast(err && err.message ? err.message : 'Ocurrió un error', true);
   }
   function setFoot(text) { $('footText').textContent = text; }
+  // Color de la barra del sistema: igual que el fondo superior del tema actual
   function setThemeColor() {
     const meta = $('themeColorMeta');
-    const color = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim();
-    if (meta && color) meta.setAttribute('content', color);
+    if (!meta) return;
+    const dark = document.documentElement.classList.contains('dark');
+    meta.setAttribute('content', dark ? '#161B26' : '#FFFFFF');
   }
   function showView(name) {
     viewList.classList.toggle('hidden', name !== 'list');
@@ -448,6 +450,7 @@
       } catch (_) {}
     });
 
+    setThemeColor();
     showView('list');
     loadProjects();
   }
