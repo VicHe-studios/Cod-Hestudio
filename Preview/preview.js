@@ -73,6 +73,8 @@
   function showView(name) {
     viewList.classList.toggle('hidden', name !== 'list');
     viewRun.classList.toggle('hidden', name !== 'run');
+    $('listHead').classList.toggle('hidden', name !== 'list');
+    $('runHead').classList.toggle('hidden', name !== 'run');
     $('vTitle').textContent = name === 'run' && run ? run.name : 'Proyectos del editor';
     renderSidebar();
     refreshIcons();
