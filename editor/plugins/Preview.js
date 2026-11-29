@@ -94,24 +94,28 @@ CodHestudio.register({
   id: 'preview',
   name: 'Preview',
   icon: 'app-window',
-  description: 'Vista previa flotante: se mueve, se redimensiona y el contenido se escala para verse completo.',
-  version: '1.2.0',
+  description: 'Vista previa flotante con formatos 16:9, 9:16 y 1:1. Se mueve, se redimensiona y el contenido se escala para verse completo.',
+  version: '1.3.0',
 
   activate(ctx) {
-    // Lienzo de diseño: la página se renderiza a este tamaño y luego se escala
-    // para que quepa en la ventana (como un contra-zoom).
-    const DW = 1280;
-    const DH = 800;
+    // Formatos: el lienzo tiene la proporción real, así la página se renderiza en vertical u horizontal de verdad
+    const RATIOS = {
+      '16:9': { dw: 1280, dh: 720,  name: 'YouTube (horizontal 16:9)' },
+      '9:16': { dw: 720,  dh: 1280, name: 'TikTok / Reels (vertical 9:16)' },
+      '1:1':  { dw: 1000, dh: 1000, name: 'Instagram (cuadrado 1:1)' },
+    };
     const TITLE_H = 42;
-    const MIN_W = 320;
-    const MIN_H = 240;
+    const MIN_W = 200;
+    const MIN_H = 200;
 
     let panel = null;
     let body = null;
     let frame = null;
     let titleEl = null;
+    let ratioBtns = {};
     let currentPage = null;
     let fullscreen = false;
+    let ratio = '16:9';
     let box = { x: 0, y: 0, w: 0, h: 0 };
 
     function pickPage(project) {
@@ -131,13 +135,30 @@ CodHestudio.register({
       b.title = title;
       b.innerHTML = html;
       b.style.cssText = [
-        'min-width:32px', 'height:30px', 'padding:0 10px', 'border-radius:8px',
+        'min-width:32px', 'height:30px', 'padding:0 9px', 'border-radius:8px', 'flex-shrink:0',
         'border:1px solid #475467', 'background:#1F242F', 'color:#F5F5F6',
         'font:600 13px Inter,system-ui,sans-serif', 'cursor:pointer',
         'display:inline-flex', 'align-items:center', 'justify-content:center'
       ].join(';');
       b.addEventListener('click', onClick);
       return b;
+    }
+
+    function markRatio() {
+      for (const [key, b] of Object.entries(ratioBtns)) {
+        const on = key === ratio;
+        b.style.background = on ? '#7F56D9' : '#1F242F';
+        b.style.borderColor = on ? '#9B8AFB' : '#475467';
+      }
+    }
+
+    // Mayor tamaño posible con la proporción del formato, dentro de un área
+    function fit(availW, availH) {
+      const r = RATIOS[ratio].dw / RATIOS[ratio].dh;
+      let w = availW;
+      let h = w / r;
+      if (h > availH) { h = availH; w = h * r; }
+      return { w: Math.floor(w), h: Math.floor(h) };
     }
 
     function clamp() {
@@ -149,26 +170,32 @@ CodHestudio.register({
       box.y = Math.max(0, Math.min(box.y, vh - box.h));
     }
 
-    // Escala el contenido para que siempre quepa completo en el cuerpo de la ventana
     function layout() {
       if (!panel || panel.style.display === 'none') return;
+
+      const { dw, dh } = RATIOS[ratio];
 
       if (fullscreen) {
         Object.assign(panel.style, { left: '0px', top: '0px', width: '100%', height: '100%', borderRadius: '0' });
       } else {
         clamp();
+        const f = fit(box.w, box.h - TITLE_H);
         Object.assign(panel.style, {
           left: box.x + 'px', top: box.y + 'px',
-          width: box.w + 'px', height: box.h + 'px', borderRadius: '12px'
+          width: f.w + 'px', height: (f.h + TITLE_H) + 'px', borderRadius: '12px'
         });
       }
 
+      // Escala el lienzo para que quepa completo en el cuerpo de la ventana
       const bw = body.clientWidth;
       const bh = body.clientHeight;
-      const s = Math.min(bw / DW, bh / DH);
+      const s = Math.min(bw / dw, bh / dh);
+      frame.style.width = dw + 'px';
+      frame.style.height = dh + 'px';
       frame.style.transform = `scale(${s})`;
-      frame.style.left = ((bw - DW * s) / 2) + 'px';
-      frame.style.top = ((bh - DH * s) / 2) + 'px';
+      frame.style.left = ((bw - dw * s) / 2) + 'px';
+      frame.style.top = ((bh - dh * s) / 2) + 'px';
+      markRatio();
     }
 
     function ensurePanel() {
@@ -182,35 +209,43 @@ CodHestudio.register({
         'box-shadow:0 12px 40px rgba(0,0,0,0.45)', 'box-sizing:border-box'
       ].join(';');
 
-      // Barra de título: arrastrar para mover
       const title = document.createElement('div');
       title.style.cssText = [
         'height:' + TITLE_H + 'px', 'flex-shrink:0', 'display:flex', 'align-items:center',
-        'gap:8px', 'padding:0 10px', 'background:#161B26', 'border-bottom:1px solid #333741',
+        'gap:6px', 'padding:0 8px', 'background:#161B26', 'border-bottom:1px solid #333741',
         'color:#F5F5F6', 'font:600 13px Inter,system-ui,sans-serif', 'cursor:move',
-        'user-select:none', 'touch-action:none'
+        'user-select:none', 'touch-action:none', 'min-width:0'
       ].join(';');
 
       titleEl = document.createElement('span');
-      titleEl.style.cssText = 'flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+      titleEl.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-left:4px';
       titleEl.textContent = 'Vista previa';
+
+      // Formatos: YouTube, TikTok/Reels, Instagram
+      const ratioGroup = document.createElement('div');
+      ratioGroup.style.cssText = 'display:flex;gap:4px;flex-shrink:0';
+      for (const key of Object.keys(RATIOS)) {
+        const b = button(key, RATIOS[key].name, () => setRatio(key));
+        ratioBtns[key] = b;
+        ratioGroup.appendChild(b);
+      }
 
       const zoomOut = button('−', 'Ventana más pequeña', () => resizeBy(0.85));
       const zoomIn = button('+', 'Ventana más grande', () => resizeBy(1.15));
       const full = button('⛶', 'Pantalla completa', () => { fullscreen = !fullscreen; layout(); });
       const close = button('Cerrar', 'Cerrar vista previa', hide);
 
-      title.append(titleEl, zoomOut, zoomIn, full, close);
+      title.append(titleEl, ratioGroup, zoomOut, zoomIn, full, close);
       drag(title);
 
       body = document.createElement('div');
-      body.style.cssText = 'flex:1;position:relative;overflow:hidden;background:#EDEDED';
+      body.style.cssText = 'flex:1;position:relative;overflow:hidden;background:#0C111D;min-height:0';
 
       frame = document.createElement('iframe');
       frame.setAttribute('title', 'Vista previa');
       frame.style.cssText = [
         'position:absolute', 'top:0', 'left:0', 'border:0', 'background:#fff',
-        'width:' + DW + 'px', 'height:' + DH + 'px', 'transform-origin:0 0'
+        'transform-origin:0 0'
       ].join(';');
 
       // Esquina inferior derecha: redimensionar
@@ -222,8 +257,8 @@ CodHestudio.register({
       ].join(';');
       resizeFrom(grip);
 
-      body.append(frame);
-      panel.append(title, body, grip);
+      body.append(frame, grip);
+      panel.append(title, body);
       document.body.appendChild(panel);
 
       if (window.ResizeObserver) new ResizeObserver(layout).observe(body);
@@ -252,14 +287,15 @@ CodHestudio.register({
       let sx, sy, ow, oh, active = false;
       grip.addEventListener('pointerdown', e => {
         if (fullscreen) return;
-        active = true; sx = e.clientX; sy = e.clientY; ow = box.w; oh = box.h;
+        active = true; sx = e.clientX; sy = e.clientY;
+        ow = panel.offsetWidth; oh = panel.offsetHeight;
         grip.setPointerCapture(e.pointerId);
         e.stopPropagation();
       });
       grip.addEventListener('pointermove', e => {
         if (!active) return;
-        box.w = Math.max(MIN_W, ow + (e.clientX - sx));
-        box.h = Math.max(MIN_H, oh + (e.clientY - sy));
+        box.w = ow + (e.clientX - sx);
+        box.h = oh + (e.clientY - sy);
         layout();
       });
       const end = () => { active = false; };
@@ -268,17 +304,30 @@ CodHestudio.register({
     }
 
     function resizeBy(factor) {
-      if (fullscreen) fullscreen = false;
+      fullscreen = false;
       box.w = Math.round(box.w * factor);
       box.h = Math.round(box.h * factor);
       layout();
     }
 
+    // Cambia el formato conservando el área actual, para que no pegue un salto de tamaño
+    function setRatio(key) {
+      if (key === ratio) return;
+      const r = RATIOS[key].dw / RATIOS[key].dh;
+      const area = panel.offsetWidth * (panel.offsetHeight - TITLE_H);
+      const h = Math.sqrt(area / r);
+      ratio = key;
+      fullscreen = false;
+      box.w = Math.round(h * r);
+      box.h = Math.round(h) + TITLE_H;
+      layout();
+    }
+
     function defaultBox() {
-      const w = Math.round(window.innerWidth * 0.6);
       const h = Math.round(window.innerHeight * 0.75);
+      const w = Math.round(h * RATIOS[ratio].dw / RATIOS[ratio].dh);
       box = {
-        w, h,
+        w, h: h + TITLE_H,
         x: Math.round((window.innerWidth - w) / 2),
         y: Math.round((window.innerHeight - h) / 2),
       };
@@ -328,7 +377,6 @@ CodHestudio.register({
       }
     }
 
-    // Botón de vista previa, primero en el grupo de la barra inferior
     const actionsBox = document.querySelector('.statusbar-actions');
     const previewBtn = document.createElement('button');
     previewBtn.type = 'button';
@@ -340,7 +388,6 @@ CodHestudio.register({
     if (actionsBox) actionsBox.insertBefore(previewBtn, actionsBox.firstChild);
     if (window.lucide) lucide.createIcons();
 
-    // Al guardar, se refresca solo si la vista previa está abierta
     ctx.on('file:save', async () => {
       if (!panel || panel.style.display === 'none' || !currentPage) return;
       const project = ctx.actions.getActiveProject();
@@ -355,6 +402,7 @@ CodHestudio.register({
       panel = null;
       body = null;
       frame = null;
+      ratioBtns = {};
     });
   },
 });
