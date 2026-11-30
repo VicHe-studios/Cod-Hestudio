@@ -35,6 +35,10 @@ CodHestudio.register({
     let backBtn = null;
     const ratioBtns = {};
     let ratio = '16:9';
+    let minimized = false;   // true: solo se ve la barra de título, el iframe sigue vivo
+    let minBtn = null;
+    let minHide = [];        // controles que se ocultan al minimizar
+    const MIN_BAR_W = 320;
     let box = { x: 0, y: 0, w: 0, h: 0 };
     let currentProjectId = null;
     let currentPage = null;
@@ -178,6 +182,15 @@ CodHestudio.register({
 
     function layout() {
       if (!panel || panel.style.display === 'none') return;
+      if (minimized) {
+        box.x = Math.max(0, Math.min(box.x, window.innerWidth - MIN_BAR_W));
+        box.y = Math.max(0, Math.min(box.y, window.innerHeight - TITLE_H));
+        Object.assign(panel.style, {
+          left: box.x + 'px', top: box.y + 'px',
+          width: MIN_BAR_W + 'px', height: TITLE_H + 'px'
+        });
+        return;
+      }
       clamp();
       const f = fit(box.w, box.h - TITLE_H);
       Object.assign(panel.style, {
@@ -238,9 +251,11 @@ CodHestudio.register({
       const reload = button('⟳', 'Recargar', () => {
         try { frame.contentWindow.location.reload(); } catch (_) {}
       });
+      minBtn = button('–', 'Minimizar (mantiene la sesión)', toggleMinimize);
       const close = button('Cerrar', 'Cerrar vista previa', hide);
+      minHide = [backBtn, ratioGroup, zoomOut, zoomIn, reload];
 
-      title.append(backBtn, titleEl, ratioGroup, zoomOut, zoomIn, reload, close);
+      title.append(backBtn, titleEl, ratioGroup, zoomOut, zoomIn, reload, minBtn, close);
       drag(title);
 
       body = document.createElement('div');
@@ -337,13 +352,30 @@ CodHestudio.register({
       };
     }
 
+    // Minimiza o restaura sin destruir el iframe: la página, la sesión y el scroll se conservan
+    function setMinimized(on) {
+      minimized = on;
+      if (!panel) return;
+      body.style.display = on ? 'none' : '';
+      minHide.forEach(el => { el.style.display = on ? 'none' : ''; });
+      minBtn.textContent = on ? '□' : '–';
+      minBtn.title = on ? 'Restaurar' : 'Minimizar (mantiene la sesión)';
+      layout();
+    }
+
+    function toggleMinimize() {
+      setMinimized(!minimized);
+    }
+
     function show() {
       ensurePanel();
       if (!box.w) defaultBox();
+      if (minimized) setMinimized(false);
       panel.style.display = 'flex';
       requestAnimationFrame(layout);
     }
 
+    // Cerrar solo oculta la ventana; el iframe no se toca
     function hide() {
       if (panel) panel.style.display = 'none';
     }
