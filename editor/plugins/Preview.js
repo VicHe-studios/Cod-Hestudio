@@ -183,10 +183,12 @@ CodHestudio.register({
     function layout() {
       if (!panel || panel.style.display === 'none') return;
       if (minimized) {
-        box.x = Math.max(0, Math.min(box.x, window.innerWidth - MIN_BAR_W));
-        box.y = Math.max(0, Math.min(box.y, window.innerHeight - TITLE_H));
+        // Posición fija: esquina inferior derecha, encima de la barra de estado
+        const bar = document.querySelector('.statusbar');
+        const bottomGap = (bar ? bar.offsetHeight : 0) + 12;
         Object.assign(panel.style, {
-          left: box.x + 'px', top: box.y + 'px',
+          left: (window.innerWidth - MIN_BAR_W - 12) + 'px',
+          top: (window.innerHeight - bottomGap - TITLE_H) + 'px',
           width: MIN_BAR_W + 'px', height: TITLE_H + 'px'
         });
         return;
@@ -251,7 +253,7 @@ CodHestudio.register({
       const reload = button('⟳', 'Recargar', () => {
         try { frame.contentWindow.location.reload(); } catch (_) {}
       });
-      minBtn = button('–', 'Minimizar (mantiene la sesión)', toggleMinimize);
+      minBtn = button('⌄', 'Minimizar (se queda abajo a la derecha)', toggleMinimize);
       const close = button('Cerrar', 'Cerrar vista previa', hide);
       minHide = [backBtn, ratioGroup, zoomOut, zoomIn, reload];
 
@@ -291,6 +293,7 @@ CodHestudio.register({
       let sx, sy, ox, oy, active = false;
       handle.addEventListener('pointerdown', e => {
         if (e.target.tagName === 'BUTTON') return;
+        if (minimized) { setMinimized(false); return; }
         active = true; sx = e.clientX; sy = e.clientY; ox = box.x; oy = box.y;
         handle.setPointerCapture(e.pointerId);
       });
@@ -358,8 +361,8 @@ CodHestudio.register({
       if (!panel) return;
       body.style.display = on ? 'none' : '';
       minHide.forEach(el => { el.style.display = on ? 'none' : ''; });
-      minBtn.textContent = on ? '□' : '–';
-      minBtn.title = on ? 'Restaurar' : 'Minimizar (mantiene la sesión)';
+      minBtn.textContent = on ? '⌃' : '⌄';
+      minBtn.title = on ? 'Restaurar' : 'Minimizar (se queda abajo a la derecha)';
       layout();
     }
 
@@ -404,7 +407,10 @@ CodHestudio.register({
 
       if (currentProjectId !== project.id) navStack = [];
       handles.set(project.id, project.handle);
+      // Si ya está cargada esta misma página, solo se muestra: la sesión y el estado se conservan
+      const keep = !!(frame && frame.src && currentProjectId === project.id && currentPage === pagePath);
       show();
+      if (keep) { ctx.actions.setStatus(`Vista previa: ${pagePath}`); return; }
       try {
         await open(project, pagePath, false);
         ctx.actions.setStatus(`Vista previa: ${pagePath}`);
