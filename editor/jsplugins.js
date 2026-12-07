@@ -37,6 +37,7 @@ window.JS_PLUGINS_CONFIG = {
     'Ambiental.js',
     'Starry.js',
     'Pinner.js',
+    'VersionHistory.js',
   ],
 };
 
