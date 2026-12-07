@@ -1,8 +1,8 @@
 /* =========================================================
-   Plugin: Moving Truck
-   Botón de mover en cada fila del árbol. Eliges la carpeta
-   de destino y el nombre viene prellenado (puedes cambiarlo).
-   Requiere Chrome o Edge recientes (FileSystemHandle.move).
+   Plugin: Moving Truck (v1.1.0)
+   - Usa FileSystemHandle.move() si está disponible.
+   - Fallback universal: copia + borrado (funciona en cualquier
+     navegador que soporte File System Access API).
    ========================================================= */
 
 async function __mtFindChild(dir, name) {
@@ -33,6 +33,66 @@ async function __mtResolve(root, path) {
   if (!child) return null;
   return { parent: dir, name, kind: child.kind, handle: child.handle };
 }
+
+/* ---------- Fallback: copia + borrado ---------- */
+
+async function __mtCopyFile(srcHandle, destDir, name) {
+  const file = await srcHandle.getFile();
+  const destHandle = await destDir.getFileHandle(name, { create: true });
+  const w = await destHandle.createWritable();
+  try {
+    await w.write(file);
+  } finally {
+    await w.close();
+  }
+}
+
+async function __mtCopyDirectory(srcHandle, destDir, name) {
+  const newDir = await destDir.getDirectoryHandle(name, { create: true });
+  for await (const [childName, childHandle] of srcHandle.entries()) {
+    if (childHandle.kind === 'file') {
+      await __mtCopyFile(childHandle, newDir, childName);
+    } else {
+      await __mtCopyDirectory(childHandle, newDir, childName);
+    }
+  }
+}
+
+async function __mtMoveHandle(srcHandle, srcParent, srcName, destParent, destName) {
+  // Camino rápido: move() nativo si existe
+  if (typeof srcHandle.move === 'function') {
+    try {
+      if (srcParent === destParent) {
+        await srcHandle.move(destName);
+      } else {
+        await srcHandle.move(destParent, destName);
+      }
+      return;
+    } catch (e) {
+      // move() existe pero falló (Chromium viejo, carpeta cross-dir, etc.)
+      console.warn('[movingtruck] move() nativo falló, usando copia + borrado:', e);
+    }
+  }
+
+  // Fallback: copiar y luego borrar el original
+  let copied = false;
+  try {
+    if (srcHandle.kind === 'file') {
+      await __mtCopyFile(srcHandle, destParent, destName);
+    } else {
+      await __mtCopyDirectory(srcHandle, destParent, destName);
+    }
+    copied = true;
+    await srcParent.removeEntry(srcName, { recursive: true });
+  } catch (err) {
+    if (copied) {
+      try { await destParent.removeEntry(destName, { recursive: true }); } catch (_) {}
+    }
+    throw err;
+  }
+}
+
+/* ---------- Acción principal ---------- */
 
 async function __mtMove(ctx, node) {
   const project = ctx.actions.getActiveProject();
@@ -85,15 +145,10 @@ async function __mtMove(ctx, node) {
     return;
   }
 
-  if (typeof src.handle.move !== 'function') {
-    ctx.actions.setStatus('Tu navegador no soporta mover. Usa Chrome o Edge recientes', true);
-    return;
-  }
-
   affected.forEach(t => ctx.actions.closeTab(t.path));
 
   try {
-    await src.handle.move(destEntry.handle, newName);
+    await __mtMoveHandle(src.handle, src.parent, src.name, destEntry.handle, newName);
     await ctx.actions.refreshFileTree();
     ctx.actions.setStatus(`Movido: ${node.path} → ${destPath}`);
   } catch (err) {
@@ -107,7 +162,7 @@ CodHestudio.register({
   name: 'Moving Truck',
   icon: 'truck',
   description: 'Botón de mover en cada archivo o carpeta del árbol.',
-  version: '1.0.0',
+  version: '1.1.0',
 
   activate(ctx) {
     ctx.on('tree:item', (li, node, actions) => {
