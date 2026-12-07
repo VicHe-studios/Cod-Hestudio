@@ -1,8 +1,7 @@
 /* =========================================================
-   Plugin: Tagger
-   Botón de renombrar en cada fila del árbol de archivos.
-   Se coloca en el contenedor de acciones de la fila, en el
-   orden en que se activaron los plugins.
+   Plugin: Tagger (v2.1.0)
+   - Usa FileSystemHandle.move() si está disponible (rename rápido).
+   - Fallback universal: copia + borrado.
    ========================================================= */
 
 async function __tgFindChild(dir, name) {
@@ -33,6 +32,63 @@ async function __tgResolve(root, path) {
   if (!child) return null;
   return { parent: dir, name, kind: child.kind, handle: child.handle };
 }
+
+/* ---------- Fallback: copia + borrado ---------- */
+
+async function __tgCopyFile(srcHandle, destDir, name) {
+  const file = await srcHandle.getFile();
+  const destHandle = await destDir.getFileHandle(name, { create: true });
+  const w = await destHandle.createWritable();
+  try {
+    await w.write(file);
+  } finally {
+    await w.close();
+  }
+}
+
+async function __tgCopyDirectory(srcHandle, destDir, name) {
+  const newDir = await destDir.getDirectoryHandle(name, { create: true });
+  for await (const [childName, childHandle] of srcHandle.entries()) {
+    if (childHandle.kind === 'file') {
+      await __tgCopyFile(childHandle, newDir, childName);
+    } else {
+      await __tgCopyDirectory(childHandle, newDir, childName);
+    }
+  }
+}
+
+async function __tgRenameHandle(entry, newName) {
+  const { handle, parent, name: oldName } = entry;
+
+  // Camino rápido: rename nativo
+  if (typeof handle.move === 'function') {
+    try {
+      await handle.move(newName);
+      return;
+    } catch (e) {
+      console.warn('[tagger] move() nativo falló, usando copia + borrado:', e);
+    }
+  }
+
+  // Fallback
+  let copied = false;
+  try {
+    if (handle.kind === 'file') {
+      await __tgCopyFile(handle, parent, newName);
+    } else {
+      await __tgCopyDirectory(handle, parent, newName);
+    }
+    copied = true;
+    await parent.removeEntry(oldName, { recursive: true });
+  } catch (err) {
+    if (copied) {
+      try { await parent.removeEntry(newName, { recursive: true }); } catch (_) {}
+    }
+    throw err;
+  }
+}
+
+/* ---------- Acción principal ---------- */
 
 async function __tagRename(ctx, path) {
   const project = ctx.actions.getActiveProject();
@@ -74,15 +130,10 @@ async function __tagRename(ctx, path) {
     return;
   }
 
-  if (typeof entry.handle.move !== 'function') {
-    ctx.actions.setStatus('Tu navegador no soporta renombrar. Usa Chrome o Edge recientes', true);
-    return;
-  }
-
   affected.forEach(t => ctx.actions.closeTab(t.path));
 
   try {
-    await entry.handle.move(newName);
+    await __tgRenameHandle(entry, newName);
     await ctx.actions.refreshFileTree();
     ctx.actions.setStatus(`Renombrado: ${path} → ${newPath}`);
   } catch (err) {
@@ -96,7 +147,7 @@ CodHestudio.register({
   name: 'Tagger',
   icon: 'tag',
   description: 'Botón de renombrar en cada archivo o carpeta del árbol.',
-  version: '2.0.0',
+  version: '2.1.0',
 
   activate(ctx) {
     ctx.on('tree:item', (li, node, actions) => {
