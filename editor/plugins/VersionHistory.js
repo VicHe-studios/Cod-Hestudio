@@ -118,36 +118,63 @@ CodHestudio.register({
       const st = document.createElement('style');
       st.id = STYLE_ID;
       st.textContent = `
-        .vh-box { width: min(640px, 92vw); }
-        .vh-row { display: flex; gap: 8px; margin-bottom: 10px; }
-        .vh-select {
-          flex: 1; min-width: 0; padding: 8px 10px;
+        .vh-box { width: min(680px, 94vw); }
+        .vh-controls { display: flex; gap: 8px; margin-bottom: 12px; }
+        .vh-control, .vh-select {
+          height: 40px; box-sizing: border-box; padding: 0 12px;
           background: var(--bg-page); border: 1px solid var(--border);
           border-radius: var(--r-sm); color: var(--text);
-          font-family: var(--font); font-size: 0.85rem;
+          font-family: var(--font); font-size: 0.88rem;
         }
-        .vh-list { max-height: 50vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+        .vh-control { flex: 1; min-width: 0; }
+        .vh-list {
+          min-height: 220px; max-height: 50vh; overflow-y: auto;
+          display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px;
+        }
         .vh-item {
-          padding: 10px 12px; background: var(--bg-page);
+          padding: 12px 14px; background: var(--bg-page);
           border: 1px solid var(--border); border-radius: var(--r);
         }
-        .vh-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 0.8rem; color: var(--text-secondary); }
-        .vh-path { font-size: 0.8rem; color: var(--text); font-weight: 500; margin-top: 2px; word-break: break-all; }
-        .vh-btns { display: flex; gap: 6px; margin-top: 8px; }
+        .vh-path {
+          font-size: 0.92rem; font-weight: 600; color: var(--text);
+          word-break: break-all;
+        }
+        .vh-date {
+          margin-top: 2px; font-size: 0.78rem; color: var(--text-secondary);
+          display: flex; justify-content: space-between; gap: 8px;
+        }
+        .vh-btns { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
         .vh-btns button {
-          padding: 5px 10px; font-size: 0.78rem; border-radius: var(--r-sm);
-          background: var(--bg-surface); border: 1px solid var(--border); color: var(--text); cursor: pointer;
+          min-height: 36px; padding: 0 14px; font-size: 0.84rem; font-weight: 500;
+          border-radius: var(--r-sm); cursor: pointer;
+          background: var(--bg-surface); border: 1px solid var(--border); color: var(--text);
         }
-        .vh-btns button.danger { color: var(--danger); }
+        .vh-btns button:hover { border-color: var(--border-strong, var(--border)); }
+        .vh-btns button.danger { color: var(--danger); border-color: var(--danger); background: transparent; }
         .vh-preview {
-          margin-top: 8px; max-height: 200px; overflow: auto; padding: 8px;
-          font-family: var(--font-mono, monospace); font-size: 0.75rem;
-          background: var(--bg-surface); border-radius: var(--r-sm); white-space: pre;
+          margin-top: 10px; max-height: 220px; overflow: auto; padding: 10px;
+          font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.78rem;
+          line-height: 1.5; background: var(--bg-surface); border: 1px solid var(--border);
+          border-radius: var(--r-sm); white-space: pre;
         }
-        .vh-empty { font-size: 0.85rem; color: var(--text-secondary); padding: 12px 0; }
-        .vh-footer { display: flex; align-items: center; gap: 8px; margin: 10px 0; font-size: 0.8rem; color: var(--text-secondary); }
-        .vh-footer .vh-select { flex: 0 0 auto; }
-        .vh-actions { flex-wrap: wrap; }
+        .vh-preview[hidden] { display: none; }
+        .vh-empty {
+          min-height: 180px; display: flex; align-items: center; justify-content: center;
+          text-align: center; font-size: 0.9rem; color: var(--text-secondary);
+        }
+        .vh-footer {
+          display: flex; align-items: center; gap: 10px; margin-bottom: 14px;
+          font-size: 0.85rem; color: var(--text-secondary);
+        }
+        .vh-footer .vh-select { height: 36px; }
+        .vh-footer-actions {
+          display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+        }
+        .vh-destructive { display: flex; gap: 8px; flex-wrap: wrap; }
+        .vh-destructive button {
+          min-height: 40px; padding: 0 14px; font-size: 0.85rem; border-radius: var(--r-sm);
+          background: transparent; border: 1px solid var(--border); color: var(--danger); cursor: pointer;
+        }
       `;
       document.head.appendChild(st);
     }
@@ -159,27 +186,34 @@ CodHestudio.register({
     let rowsById = new Map();
 
     const q = (role) => panel.querySelector(`[data-role="${role}"]`);
-    const fmtDate = (ts) => new Date(ts).toLocaleString('es', {
-      day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
-    });
+    const fmtDate = (ts) => {
+      const d = new Date(ts);
+      const now = new Date();
+      const sameDay = d.toDateString() === now.toDateString();
+      const hour = d.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
+      return sameDay
+        ? `Hoy, ${hour}`
+        : d.toLocaleDateString('es', { day: 'numeric', month: 'short' }) + `, ${hour}`;
+    };
+    const fileName = (p) => p.split('/').pop();
     const fmtSize = (n) => n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`;
 
     function renderRow(r, showPath) {
       const item = document.createElement('div');
       item.className = 'vh-item';
       item.innerHTML = `
-        <div class="vh-meta"><span></span><span></span></div>
-        ${showPath ? '<div class="vh-path"></div>' : ''}
+        <div class="vh-path"></div>
+        <div class="vh-date"><span></span><span></span></div>
         <div class="vh-btns">
           <button type="button" data-act="view" data-id="${r.id}">Ver</button>
           <button type="button" data-act="restore" data-id="${r.id}">Restaurar</button>
           <button type="button" class="danger" data-act="delete" data-id="${r.id}">Borrar</button>
         </div>
         <div class="vh-preview" hidden></div>`;
-      const [when, size] = item.querySelectorAll('.vh-meta span');
+      item.querySelector('.vh-path').textContent = showPath ? r.path : fileName(r.path);
+      const [when, size] = item.querySelectorAll('.vh-date span');
       when.textContent = fmtDate(r.ts);
       size.textContent = fmtSize(r.size);
-      if (showPath) item.querySelector('.vh-path').textContent = r.path;
       item.querySelector('.vh-preview').textContent = r.content;
       return item;
     }
@@ -319,9 +353,9 @@ CodHestudio.register({
         <div class="modal-content vh-box">
           <h2>Historial de versiones</h2>
           <p class="modal-desc">Cada guardado crea una copia. Restaurar carga la versión en el editor sin guardarla en disco.</p>
-          <div class="vh-row">
-            <select class="vh-select" data-role="project"></select>
-            <select class="vh-select" data-role="file"></select>
+          <div class="vh-controls">
+            <select class="vh-control" data-role="project"></select>
+            <select class="vh-control" data-role="file"></select>
           </div>
           <div class="vh-list" data-role="list"></div>
           <div class="vh-footer">
@@ -331,10 +365,12 @@ CodHestudio.register({
               <option value="100">100</option><option value="200">200</option>
             </select>
           </div>
-          <div class="modal-actions vh-actions">
-            <button type="button" class="btn btn-secondary" data-act="file">Borrar archivo</button>
-            <button type="button" class="btn btn-secondary" data-act="project">Borrar proyecto</button>
-            <button type="button" class="btn btn-secondary" data-act="all">Borrar todo</button>
+          <div class="vh-footer-actions">
+            <div class="vh-destructive">
+              <button type="button" data-act="file">Borrar archivo</button>
+              <button type="button" data-act="project">Borrar proyecto</button>
+              <button type="button" data-act="all">Borrar todo</button>
+            </div>
             <button type="button" class="btn btn-primary" data-act="close">Cerrar</button>
           </div>
         </div>`;
