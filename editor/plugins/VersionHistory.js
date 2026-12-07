@@ -121,10 +121,17 @@ CodHestudio.register({
         .vh-box { width: min(680px, 94vw); }
         .vh-controls { display: flex; gap: 8px; margin-bottom: 12px; }
         .vh-control, .vh-select {
-          height: 40px; box-sizing: border-box; padding: 0 12px;
-          background: var(--bg-page); border: 1px solid var(--border);
+          height: 40px; box-sizing: border-box; padding: 0 40px 0 14px;
+          background-color: var(--bg-page);
+          background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%239CA3AF' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+          background-repeat: no-repeat;
+          background-position: right 16px center;
+          background-size: 12px 8px;
+          -webkit-appearance: none; appearance: none;
+          border: 1px solid var(--border);
           border-radius: var(--r-sm); color: var(--text);
           font-family: var(--font); font-size: 0.88rem;
+          cursor: pointer;
         }
         .vh-control { flex: 1; min-width: 0; }
         .vh-list {
