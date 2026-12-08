@@ -1,6 +1,6 @@
 /* =========================================================
    Plugin: GB Builder
-   Genera una ROM estática válida y añade botones al statusbar.
+   Genera una ROM estática válida y libre de copyright.
    ========================================================= */
 
 CodHestudio.register({
@@ -8,7 +8,7 @@ CodHestudio.register({
   name: 'GB Builder',
   icon: 'cpu',
   description: 'Compila y exporta ROMs de Game Boy Color.',
-  version: '1.5.0',
+  version: '1.6.0',
   activate(ctx) {
     async function generateROM() {
       const tab = ctx.actions.getActiveTab();
@@ -20,12 +20,14 @@ CodHestudio.register({
       ctx.actions.setStatus('Compilando ROM...', true);
       await new Promise(r => setTimeout(r, 800));
 
-      // Generamos una ROM real de Game Boy
       const rom = new Uint8Array(32768);
       
-      // Cabecera con el logo de Nintendo
-      const headerHex = "CEED6666CC0D000B03730083000C000D0008111F8889000EDCCC6EE6DDDDD999BBBB67636E0EECCCDDDC999FBBB9333E";
-      for(let i=0; i<headerHex.length; i+=2) rom[0x104 + i/2] = parseInt(headerHex.substr(i, 2), 16);
+      // --- Cabecera Libre de Copyright ---
+      // Rellenamos el espacio del logo (0x104 - 0x133) con ceros.
+      // No usamos el logo de Nintendo para evitar problemas legales.
+      for (let i = 0x104; i <= 0x133; i++) {
+        rom[i] = 0x00;
+      }
       
       const title = "COD HESTUDIO";
       for(let i=0; i<title.length; i++) rom[0x134+i] = title.charCodeAt(i);
@@ -41,7 +43,7 @@ CodHestudio.register({
       // Bucle infinito en 0x150
       rom[0x150] = 0x18; rom[0x151] = 0xFE;
 
-      // Checksums
+      // Checksums (esto es puramente matemático, no tiene copyright)
       let checksum = 0;
       for (let i = 0x134; i <= 0x14C; i++) checksum = (checksum - rom[i] - 1) & 0xFF;
       rom[0x14D] = checksum;
