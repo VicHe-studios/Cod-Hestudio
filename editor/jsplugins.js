@@ -39,6 +39,12 @@ window.JS_PLUGINS_CONFIG = {
     'Pinner.js',
     'VersionHistory.js',
     'Refresh.js',
+    
+    // --- NUEVOS PLUGINS GAME BOY COLOR ---
+    'GB-Templates.js',
+    'GB-Lang-C.js',
+    'GB-Builder.js',
+    'GB-Emulator.js'
   ],
 };
 
