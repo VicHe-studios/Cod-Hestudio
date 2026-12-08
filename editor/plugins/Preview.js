@@ -9,9 +9,9 @@
 
 CodHestudio.register({
   id: 'preview',
-  name: 'Preview Html',
+  name: 'Preview',
   icon: 'app-window',
-  description: 'Vista previa flotante de Proyectos Html. Permite varias ventanas a la vez.',
+  description: 'Vista previa flotante de Proyectos. Permite varias ventanas a la vez.',
   version: '2.1.0',
 
   activate(ctx) {
