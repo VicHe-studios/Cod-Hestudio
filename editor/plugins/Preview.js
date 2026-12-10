@@ -1,10 +1,14 @@
 /* =========================================================
-   Plugin: Preview (v2.1.0)
+   Plugin: Preview (v2.2.0)
    Vista previa flotante multi-ventana dentro del editor.
    - Varias ventanas simultáneas, cada una con su propio iframe.
    - Cerrar destruye el iframe (detiene la página).
    - Minimizar sólo oculta (mantiene la sesión/scroll).
    - Formatos: 16:9 (YouTube), 9:16 (TikTok/Reels), 1:1 (Instagram).
+   - ── NUEVO ── Intercepta window.print() y ofrece Descargar PDF /
+                Ver en pantalla / Imprimir del sistema. Funciona
+                incluso en APK/WebView Android donde el print nativo
+                no abre diálogo.
    ========================================================= */
 
 CodHestudio.register({
@@ -12,7 +16,7 @@ CodHestudio.register({
   name: 'Preview',
   icon: 'app-window',
   description: 'Vista previa flotante de Proyectos. Permite varias ventanas a la vez.',
-  version: '2.1.0',
+  version: '2.2.0',
 
   activate(ctx) {
     const EDITOR_DB = 'cod-hestudio';
@@ -35,6 +39,9 @@ CodHestudio.register({
     const handles = new Map();
     const instances = new Set();
     let topZ = 2000;
+
+    // ── NUEVO ── ruta del bundle html2pdf servido por el mismo origen
+    const HTML2PDF_URL = new URL('vendor/html2pdf.bundle.min.js', location.href).href;
 
     function openEditorDB() {
       return new Promise((res, rej) => {
@@ -78,10 +85,11 @@ CodHestudio.register({
         const name = parts.pop();
         for (const p of parts) dir = await dir.getDirectoryHandle(p);
         const file = await (await dir.getFileHandle(name)).getFile();
+        // ── NUEVO ── comparar también size para invalidar caché
         port.postMessage(
-          file.lastModified === d.known
+          (file.lastModified === d.known && file.size === d.knownSize)
             ? { same: true }
-            : { blob: file, lastModified: file.lastModified }
+            : { blob: file, lastModified: file.lastModified, size: file.size }
         );
       } catch (err) {
         port.postMessage({ error: String((err && err.message) || err) });
@@ -104,13 +112,18 @@ CodHestudio.register({
     }
 
     function fileUrl(id, path) {
-      const segs = path.split('/').map(encodeURIComponent).join('/');
+      // ── NUEVO ── sanitizar path
+      const clean = String(path).replace(/^\/+/, '');
+      const segs = clean.split('/').map(encodeURIComponent).join('/');
       return new URL(encodeURIComponent(id) + '/' + segs, vfsUrl).href;
     }
 
     function pickPage(project) {
       const tab = ctx.actions.getActiveTab();
-      if (tab && /\.html?$/i.test(tab.path)) return tab.path;
+      // ── NUEVO ── verificar que el tab sea del proyecto
+      if (tab && /\.html?$/i.test(tab.path) && (!tab.projectId || tab.projectId === project.id)) {
+        return tab.path;
+      }
       const index = project.tree.find(n => n.kind === 'file' && n.name.toLowerCase() === 'index.html');
       if (index) return index.path;
       const firstHtml = project.tree.find(n => n.kind === 'file' && /\.html?$/i.test(n.name));
@@ -137,6 +150,115 @@ CodHestudio.register({
     }
     window.addEventListener('resize', layoutAll);
 
+    // ── NUEVO ── helpers de impresión / PDF ────────────────────
+    function ensureHtml2Pdf(win) {
+      return new Promise((resolve, reject) => {
+        if (win.html2pdf) return resolve(win.html2pdf);
+        if (win.__cdh_html2pdf_loading) {
+          win.__cdh_html2pdf_loading.push({ resolve, reject });
+          return;
+        }
+        win.__cdh_html2pdf_loading = [{ resolve, reject }];
+        const s = win.document.createElement('script');
+        s.src = HTML2PDF_URL;
+        s.onload = () => {
+          const q = win.__cdh_html2pdf_loading || [];
+          win.__cdh_html2pdf_loading = null;
+          q.forEach(p => p.resolve(win.html2pdf));
+        };
+        s.onerror = () => {
+          const q = win.__cdh_html2pdf_loading || [];
+          win.__cdh_html2pdf_loading = null;
+          q.forEach(p => p.reject(new Error('No se pudo cargar html2pdf')));
+        };
+        win.document.head.appendChild(s);
+      });
+    }
+
+    function blobToBase64(blob) {
+      return new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onloadend = () => resolve(String(r.result).split(',')[1] || '');
+        r.onerror = () => reject(r.error);
+        r.readAsDataURL(blob);
+      });
+    }
+
+    async function downloadBlob(blob, name) {
+      // 1) puente nativo (APK Android)
+      if (window.AndroidBridge && typeof window.AndroidBridge.downloadPDF === 'function') {
+        try {
+          const b64 = await blobToBase64(blob);
+          window.AndroidBridge.downloadPDF(b64, name);
+          return;
+        } catch (err) {
+          console.warn('[preview] puente nativo falló, usando fallback', err);
+        }
+      }
+      // 2) fallback navegador
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    }
+
+    async function viewBlob(blob, name) {
+      // 1) puente nativo (visor PDF Android)
+      if (window.AndroidBridge && typeof window.AndroidBridge.openPdfInViewer === 'function') {
+        try {
+          const b64 = await blobToBase64(blob);
+          window.AndroidBridge.openPdfInViewer(b64, name);
+          return;
+        } catch (err) {
+          console.warn('[preview] visor nativo falló, usando fallback', err);
+        }
+      }
+      // 2) fallback navegador
+      const url = URL.createObjectURL(blob);
+      const w = window.open(url, '_blank');
+      if (!w) {
+        // popup bloqueado: forzar descarga como último recurso
+        downloadBlob(blob, name);
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+
+    async function generatePdf(inst) {
+      const win = inst.st.frame && inst.st.frame.contentWindow;
+      const doc = inst.st.frame && inst.st.frame.contentDocument;
+      if (!win || !doc || !doc.body) throw new Error('El iframe no está listo');
+      await ensureHtml2Pdf(win);
+      const blob = await win.html2pdf()
+        .from(doc.body)
+        .set({
+          margin: 10,
+          filename: (inst.st.currentPage || 'preview').replace(/[\/\\]/g, '_') + '.pdf',
+          image: { type: 'jpeg', quality: 0.95 },
+          html2canvas: { useCORS: true, scale: 2, backgroundColor: '#ffffff', logging: false },
+          jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+        })
+        .outputPdf('blob');
+      return blob;
+    }
+
+    async function runPrintAction(inst, mode) {
+      try {
+        if (mode === 'system') {
+          const w = inst.st.frame && inst.st.frame.contentWindow;
+          if (w && typeof w.__cdh_print === 'function') w.__cdh_print();
+          return;
+        }
+        const blob = await generatePdf(inst);
+        const name = ((inst.st.currentPage || 'preview').replace(/[\/\\]/g, '_')) + '.pdf';
+        if (mode === 'download') await downloadBlob(blob, name);
+        else await viewBlob(blob, name);
+      } catch (err) {
+        console.error('[preview] print action falló', err);
+        ctx.actions.setStatus('No se pudo generar el PDF: ' + (err && err.message || err), true);
+      }
+    }
+
     // ================================================================
     //  Ventana individual (cada click en Preview crea una)
     // ================================================================
@@ -150,6 +272,18 @@ CodHestudio.register({
         currentProjectId: null, currentPage: null, navStack: [],
         closed: false,
       };
+
+      // ── NUEVO ── listener de mensajes para print shim
+      function onWindowMessage(e) {
+        if (e.origin !== location.origin) return;
+        const d = e.data;
+        if (!d || d.type !== 'cdh:print-request') return;
+        if (!st.frame || e.source !== st.frame.contentWindow) return;
+        openPrintFallback();
+      }
+      window.addEventListener('message', onWindowMessage);
+      // remover el listener cuando se cierre
+      const offPrintMessage = () => window.removeEventListener('message', onWindowMessage);
 
       // -------- utilidades por ventana --------
       function currentPath() {
@@ -303,6 +437,53 @@ CodHestudio.register({
 
       function toggleMinimize() { setMinimized(!st.minimized); }
 
+      // ── NUEVO ── barra de acciones que aparece al interceptar print()
+      let printBar = null;
+      function closePrintBar() {
+        if (printBar && printBar.parentNode) printBar.parentNode.removeChild(printBar);
+        printBar = null;
+      }
+      function openPrintFallback() {
+        if (!st.body || st.closed) return;
+        closePrintBar();
+        if (st.minimized) setMinimized(false);
+
+        printBar = document.createElement('div');
+        printBar.style.cssText = [
+          'position:absolute', 'top:8px', 'left:50%', 'transform:translateX(-50%)',
+          'background:#161B26', 'border:1px solid #475467', 'border-radius:10px',
+          'padding:8px 10px', 'display:flex', 'gap:6px', 'z-index:20',
+          'box-shadow:0 8px 24px rgba(0,0,0,.5)', 'align-items:center',
+          'font:600 12px Inter,system-ui,sans-serif', 'color:#F5F5F6', 'max-width:calc(100% - 20px)',
+          'flex-wrap:wrap', 'justify-content:center'
+        ].join(';');
+
+        const label = document.createElement('span');
+        label.textContent = 'Imprimir:';
+        label.style.cssText = 'padding:0 6px 0 2px;color:#98A2B3;flex-shrink:0';
+
+        const pdfBtn = button('Descargar PDF', 'Generar y descargar el PDF', async () => {
+          closePrintBar();
+          await runPrintAction(api, 'download');
+        });
+        const viewBtn = button('Ver en pantalla', 'Abrir el PDF en una pestaña nueva', async () => {
+          closePrintBar();
+          await runPrintAction(api, 'view');
+        });
+        const sysBtn = button('Imprimir del sistema', 'Intentar window.print() nativo', () => {
+          closePrintBar();
+          runPrintAction(api, 'system');
+        });
+        const cancel = button('×', 'Cancelar', closePrintBar);
+
+        printBar.append(label, pdfBtn, viewBtn, sysBtn, cancel);
+        st.body.appendChild(printBar);
+
+        // auto-cerrar en 20s
+        clearTimeout(printBar.__timer);
+        printBar.__timer = setTimeout(closePrintBar, 20000);
+      }
+
       function ensurePanel() {
         if (st.panel) return;
 
@@ -371,6 +552,8 @@ CodHestudio.register({
             const p = currentPath();
             if (p) { st.currentPage = p; if (st.titleEl) st.titleEl.textContent = 'Vista previa · ' + p; }
           } catch (_) {}
+          // al navegar, cerrar la barra de print si quedó abierta
+          closePrintBar();
         });
 
         const grip = document.createElement('div');
@@ -400,6 +583,8 @@ CodHestudio.register({
       function closeWindow() {
         if (st.closed) return;
         st.closed = true;
+        closePrintBar();
+        offPrintMessage();
         if (st.frame) {
           try { st.frame.src = 'about:blank'; } catch (_) {}
         }
@@ -413,7 +598,10 @@ CodHestudio.register({
         if (st.closed) return;
         await ensureServiceWorker();
         if (st.closed) return;
-        if (remember && st.currentPage) st.navStack.push(st.currentPage);
+        if (remember && st.currentPage) {
+          st.navStack.push(st.currentPage);
+          if (st.navStack.length > 50) st.navStack.shift(); // ── NUEVO ── cap
+        }
         st.currentProjectId = project.id;
         st.currentPage = pagePath;
         st.frame.src = fileUrl(project.id, pagePath);
@@ -466,10 +654,13 @@ CodHestudio.register({
     if (actionsBox) actionsBox.insertBefore(previewBtn, actionsBox.firstChild);
     if (window.lucide) lucide.createIcons();
 
-    // Al guardar, recargar todas las ventanas abiertas (incluye minimizadas)
-    ctx.on('file:save', () => {
+    // Al guardar, recargar las ventanas del proyecto guardado (incluye minimizadas)
+    ctx.on('file:save', payload => {
+      const savedId = payload && payload.projectId;
       for (const inst of instances) {
         if (inst.st.closed || !inst.st.panel || !inst.st.frame) continue;
+        // ── NUEVO ── filtrar por proyecto si el evento trae el id
+        if (savedId && inst.st.currentProjectId && savedId !== inst.st.currentProjectId) continue;
         try { inst.st.frame.contentWindow.location.reload(); } catch (_) {}
       }
     });
@@ -478,6 +669,7 @@ CodHestudio.register({
       previewBtn.remove();
       window.removeEventListener('resize', layoutAll);
       for (const inst of [...instances]) inst.close();
+      handles.clear(); // ── NUEVO ── liberar handles
       navigator.serviceWorker && navigator.serviceWorker.removeEventListener('message', onSwMessage);
     });
   },
