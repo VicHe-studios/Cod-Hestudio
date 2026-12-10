@@ -38,6 +38,7 @@ window.JS_PLUGINS_CONFIG = {
     'Starry.js',
     'Pinner.js',
     'VersionHistory.js',
+		 'YourOwn.js',
     'Refresh.js',
     
 
