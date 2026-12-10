@@ -17,17 +17,25 @@ const MIME = {
   md: 'text/markdown; charset=utf-8', xml: 'application/xml; charset=utf-8', csv: 'text/csv; charset=utf-8',
   mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', mp4: 'video/mp4', webm: 'video/webm',
   woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf', wasm: 'application/wasm',
-  pdf: 'application/pdf'
+  pdf: 'application/pdf',
+  // ── NUEVO ── MIME faltantes
+  map: 'application/json; charset=utf-8',
+  ts: 'text/javascript; charset=utf-8', tsx: 'text/javascript; charset=utf-8',
+  jsx: 'text/javascript; charset=utf-8'
 };
 
 function mimeOf(path) {
   return MIME[(path.split('.').pop() || '').toLowerCase()] || 'application/octet-stream';
 }
 
-// Código que se inserta al inicio de cada HTML: aísla localStorage y sessionStorage por proyecto
+// Código que se inserta al inicio de cada HTML:
+//  - aísla localStorage/sessionStorage por proyecto
+//  - ── NUEVO ── intercepta window.print() y avisa al Previewer
 function shimFor(id) {
+  const prefix = JSON.stringify('cdh:' + id + ':').replace(/</g, '\\u003c');
+  const idJson = JSON.stringify(id).replace(/</g, '\\u003c');
   return '<script>(function(){' +
-    'var P=' + JSON.stringify('cdh:' + id + ':') + ';' +
+    'var P=' + prefix + ';' +
     'function wrap(s){return{' +
       'getItem:function(k){return s.getItem(P+k)},' +
       'setItem:function(k,v){s.setItem(P+k,String(v))},' +
@@ -39,6 +47,15 @@ function shimFor(id) {
     'try{["localStorage","sessionStorage"].forEach(function(n){' +
       'Object.defineProperty(window,n,{value:wrap(window[n]),configurable:true})' +
     '})}catch(e){}' +
+    // ── NUEVO ── print shim
+    'try{' +
+      'var _print=window.print;' +
+      'window.__cdh_print=function(){try{_print.call(window)}catch(e){}};' +
+      'window.print=function(){' +
+        'try{parent.postMessage({type:"cdh:print-request",projectId:' + idJson + '},location.origin)}' +
+        'catch(e){try{window.__cdh_print()}catch(_){}}' +
+      '};' +
+    '}catch(e){}' +
   '})();</script>';
 }
 
@@ -60,13 +77,13 @@ self.addEventListener('fetch', event => {
   event.respondWith(serve(url));
 });
 
-// Caché en memoria de los archivos ya leídos (se valida con la fecha de modificación)
-const fileCache = new Map();          // "id|ruta" -> { lastModified, buf }
+// Caché en memoria de los archivos ya leídos (se valida con lastModified + size)
+const fileCache = new Map();          // "id|ruta" -> { lastModified, size, buf }
 const CACHE_MAX_FILE = 5 * 1024 * 1024;
 const CACHE_MAX_TOTAL = 80 * 1024 * 1024;
 let cacheBytes = 0;
 
-function cachePut(key, lastModified, buf) {
+function cachePut(key, lastModified, size, buf) {
   if (buf.byteLength > CACHE_MAX_FILE) return;
   const old = fileCache.get(key);
   if (old) cacheBytes -= old.buf.byteLength;
@@ -75,7 +92,7 @@ function cachePut(key, lastModified, buf) {
     cacheBytes -= fileCache.get(first).buf.byteLength;
     fileCache.delete(first);
   }
-  fileCache.set(key, { lastModified, buf });
+  fileCache.set(key, { lastModified, size, buf });
   cacheBytes += buf.byteLength;
 }
 
@@ -89,11 +106,15 @@ async function serve(url) {
   } catch (_) {
     return new Response('Ruta no válida', { status: 400 });
   }
+  // ── NUEVO ── sanitizar path (path traversal)
+  if (path.includes('..') || path.startsWith('/')) {
+    return new Response('Ruta no válida', { status: 400 });
+  }
   if (!path || path.endsWith('/')) path += 'index.html';
 
   const key = id + '|' + path;
   const cached = fileCache.get(key);
-  const reply = await askPage(id, path, cached ? cached.lastModified : null);
+  const reply = await askPage(id, path, cached ? cached.lastModified : null, cached ? cached.size : null);
   if (!reply) {
     return new Response('No se pudo leer: ' + path, {
       status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' }
@@ -102,11 +123,11 @@ async function serve(url) {
 
   let buf;
   if (reply.same && cached) {
-    buf = cached.buf;                       // sin cambios: se usa la copia en memoria
+    buf = cached.buf;                       // sin cambios: copia en memoria
   } else {
     const blob = reply.blob;
     buf = await blob.arrayBuffer();
-    cachePut(key, reply.lastModified, buf);
+    cachePut(key, reply.lastModified, reply.size, buf);
   }
 
   const type = mimeOf(path);
@@ -122,25 +143,32 @@ async function serve(url) {
 function askOne(client, msg) {
   return new Promise(resolve => {
     const channel = new MessageChannel();
-    const timer = setTimeout(() => resolve(null), 8000);
+    const timer = setTimeout(() => {
+      try { channel.port1.close(); } catch (_) {}
+      resolve(null);
+    }, 8000);
     channel.port1.onmessage = e => {
       clearTimeout(timer);
+      try { channel.port1.close(); } catch (_) {}
       resolve(e.data && (e.data.blob || e.data.same) ? e.data : null);
     };
-    client.postMessage(msg, [channel.port2]);
+    try { client.postMessage(msg, [channel.port2]); }
+    catch (_) { clearTimeout(timer); resolve(null); }
   });
 }
 
-async function askPage(id, path, known) {
+async function askPage(id, path, known, knownSize) {
   const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   const pages = all.filter(c => c.url.startsWith(SCOPE));
   if (!pages.length) return null;
   return new Promise(resolve => {
+    let done = false;
     let pending = pages.length;
+    const finish = v => { if (!done) { done = true; resolve(v); } };
     for (const client of pages) {
-      askOne(client, { type: 'vfs-read', id, path, known }).then(r => {
-        if (r) resolve(r);
-        else if (--pending === 0) resolve(null);
+      askOne(client, { type: 'vfs-read', id, path, known, knownSize }).then(r => {
+        if (r) finish(r);
+        else if (--pending === 0) finish(null);
       });
     }
   });
